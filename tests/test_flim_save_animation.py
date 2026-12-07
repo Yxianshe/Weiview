@@ -765,6 +765,28 @@ def test_preview_canvas_drag_pauses_and_keeps_adjusted_camera(host, app):
     assert host.keyframes[0]['position'] == after
 
 
+def test_read_exported_animation_frame_selects_109_and_checks_size(tmp_path):
+    import shutil
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('FFmpeg is required for MP4 encoding')
+    from weiview.animation.animation_core import FrameWriter, read_exported_frame
+
+    writer = FrameWriter(tmp_path / 'test.mp4', 24, 16, 110, 24, high_fidelity_color=True)
+    try:
+        for frame in range(1, 111):
+            color = (205, 29, 55) if frame == 109 else (22, 55, 208)
+            writer.write(np.broadcast_to(np.uint8(color), (16, 24, 3)))
+        writer.finish()
+        result = read_exported_frame(writer.stage, 109, (24, 16))
+        np.testing.assert_allclose(result.mean(axis=(0, 1)), (205, 29, 55), atol=3)
+        with pytest.raises(ValueError, match='没有第 111 帧'):
+            read_exported_frame(writer.stage, 111, (24, 16))
+        with pytest.raises(ValueError, match='视频尺寸'):
+            read_exported_frame(writer.stage, 109, (16, 24))
+    finally:
+        writer.abort()
+
+
 def test_paused_animation_exports_the_sampled_frame_and_keeps_the_preview_on_cancel(host, app, tmp_path, monkeypatch):
     from PIL import Image
     from weiview.animation import animation, animation_sample

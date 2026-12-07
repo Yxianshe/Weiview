@@ -1,7 +1,9 @@
 """Output-sized animation-frame comparison, with encoding off the GUI thread."""
+from pathlib import Path
+
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from weiview.animation.animation_core import encoded_frame_sample
+from weiview.animation.animation_core import encoded_frame_sample, read_exported_frame
 from weiview.app.widgets import Job, note
 
 
@@ -12,17 +14,21 @@ class AnimationExportSample(QtWidgets.QDialog):
         self.setWindowModality(QtCore.Qt.WindowModal)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         height, width = pixels.shape[:2]
+        self.frame = frame
+        self.output_size = width, height
         format_label = suffix[1:].upper()
         if suffix == '.mp4':
             format_label += ' · 4:4:4' if high_fidelity_color else ' · 4:2:0'
         body = QtWidgets.QVBoxLayout(self)
-        body.addWidget(note(f'{width} × {height} 像素 · {format_label} · 单帧编码'))
+        self.summary = note(f'{width} × {height} 像素 · {format_label} · 单帧编码')
+        body.addWidget(self.summary)
         panels = QtWidgets.QGridLayout()
         panels.setRowStretch(1, 1)
         body.addLayout(panels, 1)
         self.images = []
-        for index, title in enumerate(('编码前', '解码后')):
-            panels.addWidget(QtWidgets.QLabel(title), 0, index)
+        self.encoded_title = QtWidgets.QLabel('单帧编码后')
+        for index, title in enumerate((QtWidgets.QLabel('编码前'), self.encoded_title)):
+            panels.addWidget(title, 0, index)
             image = QtWidgets.QLabel()
             image.setAlignment(QtCore.Qt.AlignCenter)
             image.setMinimumSize(0, 0)
@@ -35,6 +41,9 @@ class AnimationExportSample(QtWidgets.QDialog):
         self.status.setWordWrap(True)
         body.addWidget(self.status)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+        self.open_video = buttons.addButton('对比已导出视频…', QtWidgets.QDialogButtonBox.ActionRole)
+        self.open_video.clicked.connect(self._open_exported_video)
+        self.open_video.setVisible(suffix in ('.mp4', '.avi', '.gif'))
         buttons.button(QtWidgets.QDialogButtonBox.Close).setText('关闭')
         buttons.rejected.connect(self.close)
         body.addWidget(buttons)
@@ -43,10 +52,27 @@ class AnimationExportSample(QtWidgets.QDialog):
         self.resize(1000, 490)
         from weiview.app.screen_layout import fit_dialog_size
         fit_dialog_size(self)
-        self._job = Job(lambda: encoded_frame_sample(pixels, suffix, fps, high_fidelity_color=high_fidelity_color))
+        self._start_read(lambda: encoded_frame_sample(pixels, suffix, fps, high_fidelity_color=high_fidelity_color))
+
+    def _start_read(self, operation):
+        self.open_video.setEnabled(False)
+        self._job = Job(operation)
         self._job.signals.result.connect(self._show_encoded)
         self._job.signals.error.connect(self._show_error)
         QtCore.QThreadPool.globalInstance().start(self._job)
+
+    def _open_exported_video(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, '对比已导出视频', '',
+                                                       '动画视频 (*.mp4 *.avi *.gif)')
+        if not path:
+            return
+        width, height = self.output_size
+        self.summary.setText(f'{width} × {height} 像素 · 对比第 {self.frame} 帧')
+        self.encoded_title.setText('已导出视频')
+        self._pixmaps[1] = None
+        self.images[1].setText('正在读取视频…')
+        self.status.setText(f'{Path(path).name} · 第 {self.frame} 帧')
+        self._start_read(lambda: read_exported_frame(path, self.frame, self.output_size))
 
     def _set_image(self, index, pixels):
         height, width, channels = pixels.shape
@@ -67,8 +93,10 @@ class AnimationExportSample(QtWidgets.QDialog):
     @QtCore.pyqtSlot(object)
     def _show_encoded(self, pixels):
         self._set_image(1, pixels)
+        self.open_video.setEnabled(True)
 
     @QtCore.pyqtSlot(str)
     def _show_error(self, message):
-        self.images[1].setText('编码失败')
+        self.images[1].setText('无法显示对比')
         self.status.setText(message.strip().splitlines()[-1])
+        self.open_video.setEnabled(True)

@@ -1,5 +1,6 @@
 """Camera interpolation and one-frame-at-a-time image/video writers, without Qt."""
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 import json
 import math
@@ -144,6 +145,41 @@ def encoded_frame_sample(pixels, suffix, fps, *, high_fidelity_color=False):
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(exc.stderr.decode('utf-8', errors='replace').strip()) from exc
     return np.frombuffer(decoded, dtype=np.uint8).reshape(pixels.shape)
+
+
+def read_exported_frame(path, frame, size):
+    """读取成片的指定帧。帧号从 1 开始，核对输出宽高后返回 RGB。"""
+    path = Path(path)
+    if frame < 1:
+        raise ValueError('动画帧号从 1 开始。')
+    if path.suffix.lower() == '.gif':
+        with Image.open(path) as image:
+            try:
+                image.seek(frame - 1)
+            except EOFError as error:
+                raise ValueError(f'动画没有第 {frame} 帧。') from error
+            if image.size != size:
+                raise ValueError('视频尺寸与当前小样不同。')
+            return np.array(image.convert('RGB'))
+
+    encoder = shutil.which('ffmpeg')
+    if not encoder:
+        raise ValueError('读取导出视频需要 FFmpeg。')
+    stream_filter = f'select=eq(n\\,{frame - 1})'
+    command = [encoder, '-hide_banner', '-loglevel', 'error', '-i', str(path),
+               '-map', '0:v:0', '-vf', stream_filter, '-vsync', '0', '-frames:v', '1',
+               '-c:v', 'png', '-threads', '1', '-f', 'image2pipe', 'pipe:1']
+    try:
+        result = subprocess.run(command, capture_output=True, check=True, timeout=30,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.CalledProcessError as error:
+        raise ValueError(error.stderr.decode('utf-8', errors='replace').strip()) from error
+    if not result.stdout:
+        raise ValueError(f'动画没有第 {frame} 帧。')
+    with Image.open(BytesIO(result.stdout)) as image:
+        if image.size != size:
+            raise ValueError('视频尺寸与当前小样不同。')
+        return np.array(image.convert('RGB'))
 
 
 class FrameWriter:
