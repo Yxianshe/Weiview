@@ -1689,6 +1689,47 @@ def test_mip_preview_and_animation_use_gpu_and_keep_paired_lifetime_color(host, 
     np.testing.assert_array_equal(pixel_at(capture_view(view, 320, 240, True), 25), pixel_at(preview, 25))
 
 
+def test_close_flim_mip_softens_opacity_without_interpolating_lifetime(host, app):
+    from weiview.app.snapshot import capture_view
+    from weiview.data_io.data import VolumeDataset
+    from weiview.scalar.lifetime_dialog import LifetimeDialog, display_config
+    from weiview.scalar.lifetime_display import map_rgba
+
+    intensity = np.zeros((7, 9, 11), dtype=np.float32)
+    lifetime = np.full_like(intensity, 5)
+    intensity[2:6, :, 4:6] = 2
+    intensity[1, :, 4:6] = 3  # Both candidates saturate display alpha.
+    lifetime[1, :, 4:6] = 1
+    intensity[1:6, :, 6:8] = 3
+    dataset = VolumeDataset(intensity)
+    host.resize(940, 650)
+    host.set_dataset(dataset)
+    host.show()
+    host.open_lifetime()
+    view = host.view
+    pair = dict(intensity=intensity, lifetime=lifetime, spacing=(1, 1, 1), unit='px',
+                scalar_name='Lifetime', scalar_unit='ns', intensity_source='I', lifetime_source='Tau')
+    settings = dict(lifetime_range=(0., 6.), intensity_range=(0., 1.), opacity=1.,
+                    brightness_rgb=False, volume_mode='brightest', show_colorbar=False)
+    config = display_config(pair, settings)
+    host.lifetime_dialog.set_pair(pair, prepared_result=LifetimeDialog.calculate(pair, config))
+    host.apply_scene_appearance(dict(view.scene_appearance, frame_visible=False))
+    host.set_view('3d')
+    view.restore_camera(dict(position=(5., 4., 30.), focal=(5., 4., 3.), up=(0., 1., 0.),
+                             parallel=True, scale=4.5, rotation_center=(5., 4., 3.)))
+    view._settled()
+    pixels = capture_view(view, 360, 270, transparent=True)
+    row = pixels[135, 130:195]
+    # Start within the winning stripe and cross its boundary with the empty grid.
+    winner = map_rgba(intensity, lifetime, **{k: settings[k] for k in (
+        'lifetime_range', 'intensity_range', 'opacity', 'brightness_rgb')})[1, 4, 4]
+    inner = row[(row[:, 3] > 155) & (row[:, 3] < 245)]
+    assert len(np.unique(inner[:, 3])) >= 4
+    np.testing.assert_allclose(inner[:, :3], np.broadcast_to(winner[:3], inner[:, :3].shape), atol=3)
+    np.testing.assert_allclose(pixels[135, 150], winner, atol=3)
+    assert pixels[135, 110, 3] == 0 and not host.errors
+
+
 def test_animation_exports_gif_via_save_action(host, app, tmp_path, monkeypatch):
     import json
     from PIL import Image

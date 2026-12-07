@@ -1,5 +1,7 @@
 # 维观 · Weiview
 
+0.100.20：FLIM MIP 在近景柔化体素间的不透明度过渡。最亮体素仍按原始强度选取，寿命颜色取自同一体素。三维预览与动画导出使用同一渲染流程。
+
 Weiview 是用于显微图像的桌面工作站，支持三维体渲染、正交切片、荧光寿命（FLIM）伪彩显示和定量分析。
 
 Weiview is a desktop workstation for volumetric microscopy, with 3D rendering, orthogonal slices, fluorescence lifetime visualization, and quantitative analysis.

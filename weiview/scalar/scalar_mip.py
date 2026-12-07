@@ -54,11 +54,46 @@ def mip_volume_input(result):
     return result['mip_voxels']
 
 
-# Keep VTK's ray setup, clipping and cropping. Fetch a single voxel so the
-# selected intensity, lifetime color and opacity always belong together.
+# Keep VTK's ray setup, clipping and cropping. Select by the raw intensity key,
+# then soften only display opacity across the grid when voxels are magnified.
 MIP_SHADER = {
-    '//VTK::Shading::Dec': 'uvec4 wvPeakVoxel;\n',
-    '//VTK::Shading::Init': 'wvPeakVoxel = uvec4(0u);\n',
+    '//VTK::Shading::Dec': '''
+        uvec4 wvPeakVoxel;
+        float wvCloseup;
+        float wvFilteredOpacity;
+        int wvDepthAxis;
+
+        float wvOpacityAt(ivec3 index, ivec3 dims)
+        {
+          uint packedRA = uint(round(texelFetch(in_volume[0], clamp(index, ivec3(0), dims - 1), 0).r * 65535.0));
+          return float(packedRA >> 8u) / 255.0;
+        }
+
+        float wvFilterOpacity(vec3 point, ivec3 voxel, ivec3 dims)
+        {
+          ivec3 base = ivec3(floor(point));
+          vec3 fraction = fract(point);
+          base[wvDepthAxis] = voxel[wvDepthAxis];
+          int u = wvDepthAxis == 0 ? 1 : 0;
+          int v = wvDepthAxis == 2 ? 1 : 2;
+          ivec3 du = ivec3(0), dv = ivec3(0);
+          du[u] = 1;
+          dv[v] = 1;
+          float a = mix(wvOpacityAt(base, dims), wvOpacityAt(base + du, dims), fraction[u]);
+          float b = mix(wvOpacityAt(base + dv, dims), wvOpacityAt(base + du + dv, dims), fraction[u]);
+          return mix(a, b, fraction[v]);
+        }
+    ''',
+    '//VTK::Shading::Init': '''
+        wvPeakVoxel = uvec4(0u);
+        wvFilteredOpacity = 0.0;
+        vec3 dimensions = vec3(textureSize(in_volume[0], 0));
+        vec3 grid = g_dataPos * dimensions;
+        float voxelPerPixel = max(length(dFdx(grid)), length(dFdy(grid)));
+        wvCloseup = 1.0 - smoothstep(0.65, 1.0, voxelPerPixel);
+        vec3 axes = abs(g_dirStep * dimensions);
+        wvDepthAxis = axes.x >= max(axes.y, axes.z) ? 0 : (axes.y >= axes.z ? 1 : 2);
+    ''',
     '//VTK::Shading::Impl': '''
         if (!g_skip)
         {
@@ -69,6 +104,11 @@ MIP_SHADER = {
             (voxel.z == wvPeakVoxel.z && voxel.w > wvPeakVoxel.w);
           if (voxel.x >= 256u && (wvPeakVoxel.x < 256u || stronger))
             wvPeakVoxel = voxel;
+          // Project the filtered display weight along the ray separately.
+          // Filtering around only the winner dims isolated peaks at their winning depth.
+          if (wvCloseup > 0.0 && wvFilteredOpacity < 1.0)
+            wvFilteredOpacity = max(wvFilteredOpacity,
+              wvFilterOpacity(g_dataPos * vec3(dims) - 0.5, ijk, dims));
         }
     ''',
     '//VTK::Shading::Exit': '''
@@ -76,6 +116,8 @@ MIP_SHADER = {
         uint gb = uint(wvPeakVoxel.y);
         vec3 rgb = vec3(ra & 255u, gb & 255u, gb >> 8u) / 255.0;
         float opacity = float(ra >> 8u) / 255.0;
+        if (opacity > 0.0)
+          opacity = mix(opacity, wvFilteredOpacity, wvCloseup);
         g_fragColor = vec4(rgb * opacity, opacity);
     ''',
 }
