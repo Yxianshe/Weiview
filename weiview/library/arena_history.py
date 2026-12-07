@@ -85,7 +85,7 @@ def _encode_preview(rgb):
 
 def arena_preview_image(encoded):
     """Read a small PNG; corrupt or oversized previews leave the source intact."""
-    if not isinstance(encoded, str) or len(encoded) > 4 * math.ceil(_PNG_BYTES / 3):
+    if not isinstance(encoded, str) or not encoded or len(encoded) > 4 * math.ceil(_PNG_BYTES / 3):
         return QtGui.QImage()
     try:
         raw = base64.b64decode(encoded, validate=True)
@@ -187,10 +187,16 @@ class ArenaHistory:
         previous = self._find(path, series_key)
         metadata = _metadata(display_metadata) if display_metadata is not None else (
             previous['display_metadata'] if previous else {})
-        encoded = _encode_preview(rgb) if rgb is not None else (previous['preview_png'] if previous else '')
+        encoded, stamp = (previous['preview_png'], previous['updated_ns']) if previous else ('', 0)
+        if rgb is not None:
+            try:
+                encoded = _encode_preview(rgb)
+            except (TypeError, ValueError):
+                pass
+            else:
+                stamp = time.time_ns()
         entry = dict(path=str(path), series_key=series_key, kind=_kind(path), display_metadata=metadata,
-                     preview_png=encoded, updated_ns=time.time_ns() if rgb is not None else (
-                         previous['updated_ns'] if previous else 0))
+                     preview_png=encoded, updated_ns=stamp)
         if previous is not None:
             self.entries.remove(previous)
         self.entries.insert(0, entry)

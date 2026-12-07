@@ -490,6 +490,29 @@ def test_library_stack_uses_the_most_recent_folder_or_file_selection(app, tmp_pa
         browser.close()
 
 
+def test_recent_keeps_openable_source_when_preview_generation_fails(host, app, tmp_path, monkeypatch):
+    from weiview.library import arena_host
+
+    first, _ = volumes()
+    path = tmp_path / 'intensity.npy'
+    save_dataset(path, first)
+    host.set_dataset(first)
+
+    def missing_preview(*args, **kwargs):
+        raise ValueError('preview unavailable')
+
+    monkeypatch.setattr(arena_host, 'display_thumbnail', missing_preview)
+    host.arena_session.remember(path, '0')
+    browser = host.arena_browser
+    entry = browser._history.entries[0]
+    assert entry['path'] == str(path) and entry['preview_png'] == ''
+    item = browser.recent_list.item(0)
+    assert not item.icon().isNull() and '预览不可用' in item.toolTip()
+    browser._open_recent(item)
+    wait(app, lambda: not host.busy and host.dataset is not first)
+    np.testing.assert_array_equal(host.dataset.data, first.data)
+
+
 def test_library_disambiguates_same_named_previews_by_source(app, tmp_path):
     import tifffile
     from weiview.library.arena_browser import ArenaBrowser

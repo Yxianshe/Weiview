@@ -6,6 +6,14 @@ from PyQt5 import QtCore
 from weiview.library.arena_display import display_thumbnail
 
 
+def recent_thumbnail(dataset, channels, frame, *, scalar_rgba=None):
+    """缩略图不可用时，最近打开仍可保存源路径和显示参数。"""
+    try:
+        return display_thumbnail(dataset, channels, frame, scalar_rgba=scalar_rgba)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 class ArenaSession(QtCore.QObject):
     def __init__(self,host):
         super().__init__(host);self.host=host;self.key=None;self.dataset=None;self.scalar_session=False;self.open_sources=None
@@ -88,7 +96,9 @@ class ArenaSession(QtCore.QObject):
                     if scalar.get(key):scalar[key]=compact_source_groups([scalar[key]],base)[0]
         if self.scalar_session:metadata['scalar_session']=True
         try:
-            rgb=display_thumbnail(h.dataset,h.channels,h.current_frame,scalar_rgba=rgba)
+            rgb = recent_thumbnail(h.dataset, h.channels, h.current_frame, scalar_rgba=rgba)
+            if rgb is None and not opened:
+                return
             save=h.arena_browser.remember_opened if opened else h.arena_browser.update_preview
             save(self.key[0],display_metadata=metadata,rgb=rgb,series_key=self.key[1])
         except (OSError,ValueError,TypeError) as error:
@@ -188,7 +198,7 @@ def remember_imported_sources(host,entries):
             states.append(dict(low=low,high=high,gamma=1.,opacity=.65,color=list(COLORS[channel%len(COLORS)]),visible=channel<4))
         metadata=dict(channels=states,frame=0,shape=list(ds.shape),name=ds.name,spacing=list(ds.spacing),unit=ds.unit,
             open_sources=compact_source_groups([paths],Path(paths[0]).parent))
-        host.arena_browser.remember_opened(paths[0],metadata,display_thumbnail(ds,states,0),
+        host.arena_browser.remember_opened(paths[0],metadata,recent_thumbnail(ds,states,0),
             series_key='TIFF 序列' if len(paths)>1 else '0')
 
 

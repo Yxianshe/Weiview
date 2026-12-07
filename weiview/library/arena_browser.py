@@ -428,6 +428,7 @@ class ArenaBrowser(QtWidgets.QWidget):
         return result
 
     def _sync_history(self):
+        from weiview.app.widgets import icon as source_icon
         from weiview.library.arena_history import FLIM_TIME_FOLDER_LABEL, arena_preview_image, flim_time_value_source
         current = self.recent_list.currentItem()
         selected = current.data(_RECORD) if current else None
@@ -447,10 +448,20 @@ class ArenaBrowser(QtWidgets.QWidget):
                     lifetime_label = lifetime_sources.get(lifetime) or Path(lifetime).name or lifetime
                     name = f'强度 · {_folder_label(path, sources)}\n寿命 · {lifetime_label}'
                     tip = f'{FLIM_TIME_FOLDER_LABEL}\n强度：{path}\n寿命：{lifetime}'
+                    icon_name = 'palette'
                 else:
                     name = Path(path).name or path
-                    tip = path
                     series = entry['series_key']
+                    if entry['display_metadata'].get('scalar_display'):
+                        source_type, icon_name = 'FLIM 配对', 'palette'
+                    elif series in ('TIFF 序列', '场景叠加'):
+                        source_type, icon_name = series, 'layers'
+                    else:
+                        source_type, icon_name = {
+                            'project': ('维观工程', 'folder-open'),
+                            'folder': ('图像文件夹', 'folder-open'),
+                        }.get(entry['kind'], ('图像体积', 'box'))
+                    tip = f'{source_type}\n{path}'
                     if series:
                         label = '序列 ' + str(int(series) + 1) if series.isdecimal() else series
                         name += ' · ' + label
@@ -460,10 +471,7 @@ class ArenaBrowser(QtWidgets.QWidget):
                 item = QtWidgets.QListWidgetItem(name)
                 item.setData(_PATH, path)
                 item.setData(_RECORD, entry)
-                if not Path(path).exists():
-                    tip += ('\n原始来源不可访问；可尝试从当前工程恢复。' if lifetime
-                            else '\n源不可访问；保留上次编辑预览')
-                item.setToolTip(tip)
+                accessible = Path(path).exists()
                 image = arena_preview_image(entry['preview_png'])
                 if not image.isNull():
                     icon = QtGui.QIcon(QtGui.QPixmap.fromImage(image))
@@ -474,6 +482,14 @@ class ArenaBrowser(QtWidgets.QWidget):
                         edited[key] = (icon, '最后编辑预览' + (
                             ' · 序列 ' + entry['series_key'] if entry['series_key'] else ''))
                         originals[key] = path
+                else:
+                    item.setIcon(source_icon(icon_name))
+                    if accessible:
+                        tip += '\n预览不可用，仍可双击打开来源。'
+                if not accessible:
+                    tip += ('\n原始来源不可访问，可尝试从当前工程恢复。' if lifetime
+                            else '\n源不可访问，请检查位置。')
+                item.setToolTip(tip)
                 self.recent_list.addItem(item)
                 if selected and (path, entry['series_key']) == (selected['path'], selected['series_key']):
                     self.recent_list.setCurrentItem(item, QtCore.QItemSelectionModel.NoUpdate)
@@ -528,7 +544,9 @@ class ArenaBrowser(QtWidgets.QWidget):
         if not accessible and not scalar.get('time_series'):
             self.status_label.setText('最近来源已移动、移除或离线。请核对位置，或重新打开原文件。')
             self.status_label.setToolTip(str(path))
-            item.setToolTip(str(path) + '\n源不可访问；保留上次编辑预览')
+            tip = item.toolTip()
+            if '源不可访问' not in tip:
+                item.setToolTip(tip + '\n源不可访问，请检查位置。')
             return
         metadata = dict(entry['display_metadata'], series_key=entry['series_key'], kind=entry['kind'])
         self.recentOpenRequested.emit(str(path), metadata)
