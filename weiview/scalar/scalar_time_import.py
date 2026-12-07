@@ -8,7 +8,7 @@ from weiview.data_io.multiple_data import _tiff_source_info, _tiff_stem, _z_iden
 from weiview.scalar.scalar_sources import load_selected_pair, validate_flim_spatial_grid
 
 
-def _time_files(folder, cancel):
+def _time_files(folder, cancel, *, role):
     files = {}
     for path in Path(folder).resolve().iterdir():
         if cancel and cancel():
@@ -16,7 +16,8 @@ def _time_files(folder, cancel):
         if path.is_file() and path.suffix.lower() in ('.tif', '.tiff'):
             name = _tiff_stem(path).casefold()
             if name in files:
-                raise ValueError(f'文件夹中有重名的 TIFF 帧：{files[name].name}、{path.name}')
+                duplicates = '、'.join(sorted((files[name].name, path.name)))
+                raise ValueError(f'{role}文件夹有重名的 TIFF 帧：{duplicates}')
             files[name] = path
     return files
 
@@ -36,23 +37,37 @@ def _reject_z_slices(paths, role, cancel):
     raise ValueError(f'{role}文件夹的配对文件是 Z 编号的单层切片。请用「文件夹 · Z 堆叠」导入体积。')
 
 
-def load_time_folders(intensity_dir, lifetime_dir, *, cancel=None, progress=None):
+def scan_time_folders(intensity_dir, lifetime_dir, *, cancel=None):
+    """按 TIFF 文件名生成配对路径和缺帧清单，不读取图像。"""
     if Path(intensity_dir).resolve() == Path(lifetime_dir).resolve():
         raise ValueError('请分别选择强度文件夹和寿命文件夹。')
-    intensity, lifetime = _time_files(intensity_dir, cancel), _time_files(lifetime_dir, cancel)
+    intensity = _time_files(intensity_dir, cancel, role='强度')
+    lifetime = _time_files(lifetime_dir, cancel, role='寿命')
+
     def order(name):
         return _natural_key(name), name
+
     names = sorted(intensity.keys() & lifetime.keys(), key=order)
-    if not names:
-        raise ValueError('两个文件夹中没有同名 TIFF 帧，请检查文件名。')
     intensity_paths = [intensity[name] for name in names]
     value_paths = [lifetime[name] for name in names]
-    _reject_z_slices(intensity_paths, '强度', cancel)
-    _reject_z_slices(value_paths, '寿命', cancel)
     metadata = dict(names=[_tiff_stem(path) for path in intensity_paths],
                     missing_intensity=[lifetime[name].name for name in sorted(lifetime.keys()-intensity.keys(), key=order)],
                     missing_lifetime=[intensity[name].name for name in sorted(intensity.keys()-lifetime.keys(), key=order)])
+    return intensity_paths, value_paths, metadata
+
+
+def load_time_selection(intensity_paths, value_paths, metadata, *, cancel=None, progress=None):
+    """读取已确认的时间帧，保留预览时的配对顺序。"""
+    if not intensity_paths:
+        raise ValueError('两个文件夹中没有同名 TIFF 帧，请检查文件名。')
+    _reject_z_slices(intensity_paths, '强度', cancel)
+    _reject_z_slices(value_paths, '寿命', cancel)
     return load_time_pairs(intensity_paths, value_paths, metadata, cancel=cancel, progress=progress)
+
+
+def load_time_folders(intensity_dir, lifetime_dir, *, cancel=None, progress=None):
+    selection = scan_time_folders(intensity_dir, lifetime_dir, cancel=cancel)
+    return load_time_selection(*selection, cancel=cancel, progress=progress)
 
 
 def _recorded_time_axis(stamps):
@@ -111,7 +126,8 @@ def load_time_pairs(intensity_paths, value_paths, metadata, *, cancel=None, prog
 
 
 def choose_time_folders(parent):
-    from PyQt5 import QtWidgets
+    from PyQt5 import QtCore, QtWidgets
+    from weiview.app.screen_layout import fit_dialog_size
     from weiview.app.widgets import note
 
     dialog = QtWidgets.QDialog(parent)
@@ -137,25 +153,70 @@ def choose_time_folders(parent):
         button.clicked.connect(browse)
         row.addWidget(button)
         form.addRow(label,container)
-    hint = note('按同名 TIFF 配对，例如 T0000、T0001。每个 TIFF 对应一个时间点，可以是单张图像或多层体积。缺少对应文件的帧会跳过。')
-    hint.setWordWrap(True)
-    layout.addWidget(hint)
+    instructions = '同名 TIFF 对应一个时间点，例如 T0000。可以是单层图像或多层体积。'
+    status = note(instructions)
+    status.setTextFormat(QtCore.Qt.PlainText)
+    layout.addWidget(status)
+    rows = QtWidgets.QListWidget()
+    rows.setAccessibleName('时间帧配对预览')
+    rows.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+    rows.hide()
+    layout.addWidget(rows, 1)
     buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Open | QtWidgets.QDialogButtonBox.Cancel)
     confirm = buttons.button(buttons.Open)
-    confirm.setText('配对并导入')
+    confirm.setProperty('role', 'primary')
     buttons.button(buttons.Cancel).setText('取消')
-    def validate():
+
+    selection = None
+
+    def reset_preview():
+        nonlocal selection
+        selection = None
+        status.setText(instructions)
+        rows.clear()
+        rows.hide()
+        confirm.setText('预览配对')
         confirm.setEnabled(all(edit.text().strip() for edit in editors))
+
+    def advance():
+        nonlocal selection
+        if selection is not None:
+            dialog.accept()
+            return
+        try:
+            plan = scan_time_folders(*(field.text().strip() for field in editors))
+        except (OSError, ValueError) as error:
+            status.setText(str(error))
+            return
+
+        intensity, lifetime, metadata = plan
+        missing_lifetime, missing_intensity = metadata['missing_lifetime'], metadata['missing_intensity']
+        matched = len(intensity)
+        skipped = len(missing_lifetime) + len(missing_intensity)
+        status.setText(f'匹配 {matched} 帧，跳过 {skipped} 帧。按文件名顺序导入时间轴。' if matched
+                       else '没有同名 TIFF 帧。请核对文件名或重新选择文件夹。')
+        rows.addItems([f'匹配 · {a.name} + {b.name}' for a, b in zip(intensity, lifetime)])
+        rows.addItems([f'缺寿命 · {name}' for name in missing_lifetime])
+        rows.addItems([f'缺强度 · {name}' for name in missing_intensity])
+        rows.setVisible(rows.count() > 0)
+        dialog.resize(dialog.width(), max(dialog.height(), 380))
+        fit_dialog_size(dialog)
+        if matched:
+            selection = plan
+            confirm.setText(f'导入 {matched} 帧')
+        else:
+            confirm.setEnabled(False)
+
     for field in editors:
-        field.textChanged.connect(validate)
-    validate()
-    buttons.accepted.connect(dialog.accept)
+        field.textChanged.connect(reset_preview)
+    reset_preview()
+    buttons.accepted.connect(advance)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     dialog.ensurePolished()
     dialog.resize(530, dialog.sizeHint().height())
     try:
-        return tuple(field.text().strip() for field in editors) if dialog.exec_()==dialog.Accepted else None
+        return selection if dialog.exec_() == dialog.Accepted else None
     finally:
         dialog.deleteLater()
 
@@ -264,13 +325,13 @@ def open_recent_time_pair(host, path, metadata):
 def open_time_folders(host, parent=None):
     if host.busy or (host.lifetime_dialog and host.lifetime_dialog.running):
         return
-    folders = choose_time_folders(parent or host)
-    if folders is None:
+    selection = choose_time_folders(parent or host)
+    if selection is None:
         return
 
     def read(cancel, progress):
         from weiview.scalar.lifetime_dialog import LifetimeDialog
-        dataset, pair = load_time_folders(*folders, cancel=cancel, progress=progress)
+        dataset, pair = load_time_selection(*selection, cancel=cancel, progress=progress)
         result = LifetimeDialog.prepare_first_display(pair,cancel=cancel,progress=progress)
         return dataset, pair, result
 

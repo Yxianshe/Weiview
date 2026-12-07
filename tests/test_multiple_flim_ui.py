@@ -505,6 +505,55 @@ def test_import_flim_folder_keeps_existing_source(host,app,tmp_path,monkeypatch)
     assert not host.errors
 
 
+def test_time_folder_chooser_previews_matches_and_requires_confirmation(app, tmp_path, monkeypatch):
+    from weiview.scalar.scalar_time_import import choose_time_folders
+
+    intensity, lifetime = (tmp_path / role for role in ('intensity', 'lifetime'))
+    for folder, names in ((intensity, ('T0000.tif', 'T0002.tif')),
+                          (lifetime, ('T0000.tiff', 'T0003.tiff'))):
+        folder.mkdir()
+        for name in names:
+            (folder / name).touch()
+
+    def run_preview(dialog):
+        app._weiview_background_windows.prepare(dialog)
+        fields = dialog.findChildren(QtWidgets.QLineEdit)
+        form_buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+        action = form_buttons.button(QtWidgets.QDialogButtonBox.Open)
+        assert not action.isEnabled()
+        for field, directory in zip(fields, (intensity, lifetime)):
+            field.setText(str(directory))
+        assert action.text() == '预览配对'
+        duplicate = intensity / 'T0000.tiff'
+        duplicate.touch()
+        action.click()
+        assert action.text() == '预览配对'
+        assert any('强度文件夹有重名' in label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+        duplicate.unlink()
+
+        action.click()
+        assert action.text() == '导入 1 帧'
+        rows = dialog.findChild(QtWidgets.QListWidget)
+        assert rows.count() == 3
+        assert 'T0002' in rows.item(1).text() and '缺寿命' in rows.item(1).text()
+        assert 'T0003' in rows.item(2).text() and '缺强度' in rows.item(2).text()
+        fields[1].clear()
+        assert not action.isEnabled() and not rows.count()
+        fields[1].setText(str(lifetime))
+        action.click()
+
+        # Only the approved paths should enter the import job.
+        (intensity / 'T0003.tif').touch()
+        action.click()
+        return dialog.result()
+
+    monkeypatch.setattr(QtWidgets.QDialog, 'exec_', run_preview)
+    intensity_paths, value_paths, metadata = choose_time_folders(None)
+    assert [path.name for path in intensity_paths] == ['T0000.tif']
+    assert [path.name for path in value_paths] == ['T0000.tiff']
+    assert metadata['names'] == ['T0000']
+
+
 def test_flim_time_folders_match_names_skip_gaps_and_reopen(host,app,tmp_path,monkeypatch):
     import tifffile
     from weiview.scalar import scalar_time_import
@@ -522,7 +571,8 @@ def test_flim_time_folders_match_names_skip_gaps_and_reopen(host,app,tmp_path,mo
             tifffile.imwrite(folder/f'{name}.tiff',dataset.volume()[index])
     host.set_dataset(intensity)
     host.open_lifetime()
-    monkeypatch.setattr(scalar_time_import,'choose_time_folders',lambda parent:folders)
+    monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                        lambda parent: scalar_time_import.scan_time_folders(*folders))
     host.scalar_workspace.sources_panel.time_action.trigger()
     wait(app,lambda:not host.busy and host.dataset.n_frames==3 and not host.lifetime_dialog.running)
     pane=host.scalar_workspace
@@ -615,7 +665,8 @@ def test_time_folder_first_render_failure_keeps_the_applied_pair(host, app, tmp_
         folder.mkdir()
         for frame in range(2):
             tifffile.imwrite(folder / f'T{frame:04}.tiff', dataset.volume()[frame])
-    monkeypatch.setattr(scalar_time_import, 'choose_time_folders', lambda parent: folders)
+    monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                        lambda parent: scalar_time_import.scan_time_folders(*folders))
 
     def failed_render(data, config, **kwargs):
         raise RuntimeError('Time pair display failed')
@@ -649,7 +700,8 @@ def test_flim_time_import_explains_numbered_z_slices_and_keeps_scene(host, app, 
     host.set_dataset(intensity)
     host.scene_flim_button.click()
     pane = host.scalar_workspace
-    monkeypatch.setattr(scalar_time_import, 'choose_time_folders', lambda parent: folders)
+    monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                        lambda parent: scalar_time_import.scan_time_folders(*folders))
     pane.sources_panel.time_action.trigger()
     wait(app, lambda: not host.busy)
     assert host.dataset is intensity and host.scalar_workspace is pane
@@ -678,7 +730,8 @@ def test_flim_time_import_and_ome_export_keep_acquisition_seconds(host, app, tmp
             save_dataset(folder / f'T{index:04}{suffix}', frame)
     host.set_dataset(intensity)
     host.scene_flim_button.click()
-    monkeypatch.setattr(scalar_time_import, 'choose_time_folders', lambda parent: folders)
+    monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                        lambda parent: scalar_time_import.scan_time_folders(*folders))
     host.scalar_workspace.sources_panel.time_action.trigger()
     wait(app, lambda: not host.busy)
     assert not host.errors

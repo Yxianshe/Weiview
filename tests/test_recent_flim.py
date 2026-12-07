@@ -167,7 +167,8 @@ def test_recent_flim_time_folders_keep_preview_and_reopen_full_sequence(host, ap
             tifffile.imwrite(folder / f'T{frame:04}.tiff', pixels)
     host.set_dataset(volumes()[0])
     host.scene_flim_button.click()
-    monkeypatch.setattr(scalar_time_import, 'choose_time_folders', lambda parent: folders)
+    monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                        lambda parent: scalar_time_import.scan_time_folders(*folders))
     host.scalar_workspace.sources_panel.time_action.trigger()
     wait(app, lambda: not host.busy and host.dataset.n_frames == 315 and
          host.scalar_workspace.matches() and not host.scalar_workspace.controller.running)
@@ -355,7 +356,8 @@ def test_recent_flim_time_keeps_distinct_lifetime_pairs_for_same_intensity(host,
     host.scene_flim_button.click()
     for folder in values:
         previous = host.dataset
-        monkeypatch.setattr(scalar_time_import, 'choose_time_folders', lambda parent: (intensity, folder))
+        monkeypatch.setattr(scalar_time_import, 'choose_time_folders',
+                            lambda parent: scalar_time_import.scan_time_folders(intensity, folder))
         host.scalar_workspace.sources_panel.time_action.trigger()
         wait(app, lambda: not host.busy and host.dataset is not previous and
              host.scalar_workspace.matches() and not host.scalar_workspace.controller.running)
