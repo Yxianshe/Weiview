@@ -366,6 +366,12 @@ def remove_workspace_rows(host, keys):
             host.scalar_workspace.sources_panel.refresh()
         host.rebuild_tree()
         host.clear_scene_rows()
+        current = active_source_entry(host)
+        if current is not None:
+            item = host._scene_item_for_key(('source', current['id']))
+            if item is not None:
+                host.tree.setCurrentItem(item)
+                host.tree.scrollToItem(item)
         host.arena_session.queue()
         host.statusBar().showMessage('已从工作区移除所选数据，原始文件保留。', 10000)
 
@@ -428,10 +434,7 @@ def import_scene(host, groups, *, overlay=False, show_flim=True):
         def report_separate():
             if host._window_closed or not separate or (accepted and not overlay_applied):
                 return
-            flags = QtCore.Qt.MatchStartsWith | QtCore.Qt.MatchRecursive
-            key = ('source', separate[0]['id'])
-            item = next((row for row in host.tree.findItems('未叠加 · ', flags)
-                         if row.data(0, QtCore.Qt.UserRole) == key), None)
+            item = host._scene_item_for_key(('source', separate[0]['id']))
             if item is not None:
                 host.tree.scrollToItem(item)
             combined = f'已叠加 {len(accepted)} 份，' if accepted else ''

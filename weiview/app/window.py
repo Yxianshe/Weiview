@@ -3161,10 +3161,13 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         sources=scene_sources(self)
         if sources:
             pairs = {entry['id']: pair for entry in sources if (pair := time_pair_source_paths(self, entry))}
+            source_parents = same_name_source_parents(
+                (entry['name'], entry['paths'][0]) for entry in sources if entry['paths'] and entry['id'] not in pairs)
             intensity_labels = same_name_source_parents((Path(path).name, path) for path, _ in pairs.values())
             lifetime_labels = same_name_source_parents((Path(path).name, path) for _, path in pairs.values())
             lifetime_counts = Counter(path for _, path in pairs.values())
             folder=QtWidgets.QTreeWidgetItem(['体积列表 · 双击切换']);folder.setData(0,QtCore.Qt.UserRole,('sources','root'))
+            folder.setToolTip(0, '用方向键选择体积，Enter 打开，Delete 从工作区移除。')
             folder.setIcon(0,icon('folder-open'));root.addChild(folder)
             for entry in sources:
                 ds = entry['dataset']
@@ -3180,6 +3183,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                         intensity_name = intensity_labels.get(intensity) or Path(intensity).name or intensity
                         label += f' · {intensity_name}'
                     details = f'强度：{intensity}\n寿命：{lifetime}'
+                elif entry['paths'] and (directory := source_parents.get(entry['paths'][0])):
+                    path = Path(entry['paths'][0])
+                    name = path.name if path.stem == entry['name'] else entry['name']
+                    label = f'{name} · {directory}'
                 if ds is not None:
                     z,y,x=ds.shape[-3:];details=f'{x} × {y} × {z} · C {ds.n_channels} · T {ds.n_frames}\n'+details
                 if issue:
@@ -3187,10 +3194,14 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 current=ds is not None and ds is self.dataset
                 if current:label+=' · 当前'
                 child=QtWidgets.QTreeWidgetItem([label]);child.setData(0,QtCore.Qt.UserRole,('source',entry['id']))
+                if current:
+                    font = self.tree.font()
+                    font.setBold(True)
+                    child.setFont(0, font)
                 description='当前体积' if current else '双击打开工程快照' if entry.get('project_snapshot') else '双击独立查看'
                 if issue:
                     description += f'\n未叠加原因：{issue}'
-                    child.setData(0, QtCore.Qt.AccessibleDescriptionRole, description)
+                child.setData(0, QtCore.Qt.AccessibleDescriptionRole, description)
                 child.setIcon(0,icon('layers'));child.setToolTip(0,description+'\n'+details)
                 folder.addChild(child)
             folder.setExpanded(True)

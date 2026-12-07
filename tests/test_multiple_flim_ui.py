@@ -814,6 +814,31 @@ def tree_items(host):
         iterator+=1
 
 
+def test_same_named_volumes_identify_their_sources_and_keep_keyboard_selection(host, app, tmp_path):
+    datasets = volumes()
+    paths = [tmp_path / session / 'result' / 'intensity.npy' for session in ('session-a', 'session-b')]
+    for path, dataset in zip(paths, datasets):
+        path.parent.mkdir(parents=True)
+        save_dataset(path, dataset)
+    host.set_dataset(datasets[0])
+    host._volume_sources = [source_entry(ds, [path]) for ds, path in zip(datasets, paths)]
+    for entry in host._volume_sources:
+        entry['name'] = 'intensity'
+    host.rebuild_tree()
+    key_a, key_b = [('source', entry['id']) for entry in host._volume_sources]
+    item_a, item_b = [host._scene_item_for_key(key) for key in (key_a, key_b)]
+    assert 'session-a' in item_a.text(0) and 'session-b' in item_b.text(0)
+
+    host.tree.setCurrentItem(item_b)
+    QtTest.QTest.keyClick(host.tree, QtCore.Qt.Key_Return)
+    wait(app, lambda: not host.busy and host.dataset is datasets[1])
+    host.scene_delete.click()
+    wait(app, lambda: not host.busy and host.dataset is datasets[0])
+    assert host.tree.currentItem().data(0, QtCore.Qt.UserRole) == key_a
+    assert host.tree.currentItem().isSelected()
+    assert all(path.exists() for path in paths)
+
+
 def test_remove_flim_source_and_active_volume_from_workspace(host,app,tmp_path):
     a,b=volumes()
     paths=[tmp_path/'intensity.tiff',tmp_path/'lifetime.tiff']

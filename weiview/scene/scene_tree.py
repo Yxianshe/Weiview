@@ -5,6 +5,15 @@ from PyQt5 import QtCore,QtWidgets
 class SceneTree(QtWidgets.QTreeWidget):
     colorRequested=QtCore.pyqtSignal(int)
 
+    def keyPressEvent(self, event):
+        item = self.currentItem()
+        key = item.data(0, QtCore.Qt.UserRole) if item is not None else None
+        if key and key[0] == 'source' and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            self.itemActivated.emit(item, 0)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def decoration_rect(self,item):
         index=self.indexFromItem(item)
         option=self.viewOptions();option.rect=self.visualRect(index)
