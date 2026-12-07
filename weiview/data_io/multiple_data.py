@@ -178,11 +178,13 @@ def source_entry(dataset, paths=()):
                 paths=tuple(map(str, paths)) or ((str(dataset.source),) if dataset.source else ()))
 
 
-def source_display_name(entry):
+def source_display_name(entry, *, name_first=False):
     paths = entry['paths']
     parent = Path(paths[0]).parent.name if paths else ''
     name = entry['name']
-    return f'{parent} · {name}' if parent and parent not in name else name
+    if not parent or parent in name:
+        return name
+    return f'{name} · {parent}' if name_first else f'{parent} · {name}'
 
 
 def time_pair_source_paths(host, entry):

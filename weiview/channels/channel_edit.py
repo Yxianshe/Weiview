@@ -43,7 +43,7 @@ def plan_add_channels(target, source, *, align_by_index=False):
 
     conflict = sampled_grid_conflict(target, source)
     if conflict and not align_by_index:
-        raise ValueError(f'{conflict}。可勾选「按体素索引对齐」沿用目标标定。')
+        raise ValueError(conflict)
 
     shape = (target_shape[0], target_shape[1] + source_shape[1]) + target_shape[2:]
     dtype = np.result_type(target.data.dtype, source.data.dtype)

@@ -3167,7 +3167,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             folder=QtWidgets.QTreeWidgetItem(['体积列表 · 双击切换']);folder.setData(0,QtCore.Qt.UserRole,('sources','root'))
             folder.setIcon(0,icon('folder-open'));root.addChild(folder)
             for entry in sources:
-                ds=entry['dataset'];label=source_display_name(entry)
+                ds = entry['dataset']
+                issue = entry.get('overlay_issue')
+                label = source_display_name(entry, name_first=bool(issue))
                 details='\n'.join(entry['paths']) or '内存中的场景'
                 pair = pairs.get(entry['id'])
                 if pair:
@@ -3180,10 +3182,15 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                     details = f'强度：{intensity}\n寿命：{lifetime}'
                 if ds is not None:
                     z,y,x=ds.shape[-3:];details=f'{x} × {y} × {z} · C {ds.n_channels} · T {ds.n_frames}\n'+details
+                if issue:
+                    label = f'未叠加 · {label}'
                 current=ds is not None and ds is self.dataset
                 if current:label+=' · 当前'
                 child=QtWidgets.QTreeWidgetItem([label]);child.setData(0,QtCore.Qt.UserRole,('source',entry['id']))
                 description='当前体积' if current else '双击打开工程快照' if entry.get('project_snapshot') else '双击独立查看'
+                if issue:
+                    description += f'\n未叠加原因：{issue}'
+                    child.setData(0, QtCore.Qt.AccessibleDescriptionRole, description)
                 child.setIcon(0,icon('layers'));child.setToolTip(0,description+'\n'+details)
                 folder.addChild(child)
             folder.setExpanded(True)
@@ -5922,7 +5929,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             '项目\n项目文件与同名数据、对象文件放在一起；复制整个文件组才能迁移。\n'
             '截图是渲染图，完整数值数据请使用“导出完整体数据”。\n\n'
             '边界\n不提供专有分类器/XTension兼容或原版IMS场景写入；追踪分裂为独立候选算法，缺少真实生物谱系准确率真值。\n'
-            '参见 README.md。')
+            '参见 docs/REFERENCE_MAP.md 与 docs/DATA_SOURCE.md。')
         l.addWidget(text);close=QtWidgets.QPushButton('关闭');close.clicked.connect(d.accept);l.addWidget(close)
         from weiview.app.screen_layout import fit_dialog_size
         fit_dialog_size(d);d.exec_();d.deleteLater()

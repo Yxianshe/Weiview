@@ -108,6 +108,7 @@ class AddChannelsDialog(_ChannelDialog):
                     pass
                 else:
                     self._output(preview['shape'], preview['dtype'])
+                    self.status.setText(f'{error}。可勾选「按体素索引对齐」沿用目标标定。')
         else:
             self._output(plan['shape'], plan['dtype'])
             self.apply_button.setEnabled(True)

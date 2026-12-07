@@ -408,9 +408,13 @@ def import_scene(host, groups, *, overlay=False, show_flim=True):
             for entry in entries:
                 ds = entry['dataset']
                 if reference is not None:
-                    try: plan_add_channels(reference, ds)
-                    except ValueError: continue
-                else: reference = ds
+                    try:
+                        plan_add_channels(reference, ds)
+                    except ValueError as error:
+                        entry['overlay_issue'] = str(error)
+                        continue
+                else:
+                    reference = ds
                 accepted.append(entry)
         result = combine_datasets([entry['dataset'] for entry in accepted], target=original, cancel=cancel) if accepted else None
         return result, accepted
@@ -418,15 +422,29 @@ def import_scene(host, groups, *, overlay=False, show_flim=True):
         if host.dataset is not original or host._window_closed: return
         result, accepted = payload
         host._volume_sources = catalog + entries
-        separate = len(entries) - len(accepted)
+        separate = [entry for entry in entries if 'overlay_issue' in entry]
+        overlay_applied = False
+
         def report_separate():
-            if overlay and separate:
-                host.statusBar().showMessage(f'{separate} 份数据与叠加网格不匹配，已加入体积列表。双击可单独查看。', 15000)
+            if host._window_closed or not separate or (accepted and not overlay_applied):
+                return
+            flags = QtCore.Qt.MatchStartsWith | QtCore.Qt.MatchRecursive
+            key = ('source', separate[0]['id'])
+            item = next((row for row in host.tree.findItems('未叠加 · ', flags)
+                         if row.data(0, QtCore.Qt.UserRole) == key), None)
+            if item is not None:
+                host.tree.scrollToItem(item)
+            combined = f'已叠加 {len(accepted)} 份，' if accepted else ''
+            host.statusBar().showMessage(
+                f'{combined}{len(separate)} 份作为独立体积。悬停「未叠加」条目查看原因。', 15000)
+
         from weiview.library.arena_host import remember_imported_sources
         try:remember_imported_sources(host,entries)
         except (OSError,ValueError,TypeError) as error:
             host.statusBar().showMessage('数据已读取，但最近预览未保存：'+str(error),10000)
         def remember_overlay():
+            nonlocal overlay_applied
+            overlay_applied = True
             host._render_source_groups=previous_groups+[list(entry['paths']) for entry in accepted]
             host.arena_session.remember_scene()
         if result is not None:

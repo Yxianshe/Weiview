@@ -723,12 +723,21 @@ def test_flim_time_import_and_ome_export_keep_acquisition_seconds(host, app, tmp
 def test_same_scene_overlay_keeps_mismatched_input_as_separate_volume(host,app,tmp_path):
     a,b=volumes();host.set_dataset(a)
     path=tmp_path/'added.npy';save_dataset(path,b)
-    multiple_open.import_scene(host,[[str(path)]],overlay=True)
+    shifted = tmp_path / 'shifted.npy'
+    save_dataset(shifted, VolumeDataset(b.data, spacing=(2, 1, 1)))
+    multiple_open.import_scene(host, [[str(path)], [str(shifted)]], overlay=True)
     wait(app,lambda:not host.busy)
     # The first read completion starts the existing channel-edit job.
     wait(app,lambda:not host.busy and host.dataset.n_channels==2)
-    assert not host.errors and len(host._volume_sources)==2
+    assert not host.errors and len(host._volume_sources) == 3
     np.testing.assert_array_equal(host.dataset.volume(c=1),b.volume())
+    shifted_id = host._volume_sources[-1]['id']
+    shifted_item = next(item for item in tree_items(host)
+                        if item.data(0, QtCore.Qt.UserRole) == ('source', shifted_id))
+    assert '未叠加' in shifted_item.text(0)
+    assert '间距' in shifted_item.toolTip(0) and 'shifted.npy' in shifted_item.toolTip(0)
+    assert '按体素索引对齐' not in shifted_item.toolTip(0)
+    assert '已叠加 1 份' in host.statusBar().currentMessage()
     before=host.dataset;count=len(host._volume_sources)
     bad=tmp_path/'bad.npy';save_dataset(bad,VolumeDataset(np.ones((2,3,4),dtype=np.float32)))
     multiple_open.import_scene(host,[[str(bad)]],overlay=True)
@@ -736,6 +745,7 @@ def test_same_scene_overlay_keeps_mismatched_input_as_separate_volume(host,app,t
     assert host.dataset is before and len(host._volume_sources)==count+1
     assert not host.errors
     item=next(item for item in tree_items(host) if item.data(0,QtCore.Qt.UserRole)==('source',host._volume_sources[-1]['id']))
+    assert '未叠加' in item.text(0) and 'XYZ 尺寸须一致' in item.toolTip(0)
     host.tree.itemActivated.emit(item,0)
     wait(app,lambda:not host.busy and host.dataset.shape[-3:]==(2,3,4))
     original=next(entry for entry in host._volume_sources if entry['dataset'] is before)
