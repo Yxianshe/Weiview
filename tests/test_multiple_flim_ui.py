@@ -934,6 +934,63 @@ def test_removal_confirms_keyframes_in_active_retained_and_archived_volumes(host
     assert all(path.is_file() for path in paths) and project.is_file() and not host.errors
 
 
+def test_switch_project_can_save_discard_or_keep_committed_roi(host, app, tmp_path, monkeypatch):
+    first, second = volumes()
+    path_a, path_b = (tmp_path / name for name in ('first.weiview', 'second.weiview'))
+    host.set_dataset(first)
+    host.save_to(path_a)
+    host.set_dataset(second)
+    host.save_to(path_b)
+    host.load_session(path_a)
+    wait(app, lambda: not host.busy and host.project_path == path_a)
+
+    decisions = iter((QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Save,
+                      QtWidgets.QMessageBox.Save, QtWidgets.QMessageBox.Discard))
+    prompts = []
+
+    def decide(dialog):
+        prompts.append(dialog.windowTitle())
+        return next(decisions)
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'exec_', decide)
+    host.load_path(path_b)
+    wait(app, lambda: not host.busy and host.project_path == path_b)
+    assert not prompts
+    host.load_path(path_a)
+    wait(app, lambda: not host.busy and host.project_path == path_a)
+
+    host._apply_slice_roi((0, 1), ((2, 8), (3, 9)))
+    saved_roi = host.roi_bounds()
+    host.load_path(path_b)
+    assert len(prompts) == 1 and not host.busy and host.project_path == path_a
+    assert host.roi_bounds() == saved_roi
+
+    def cannot_save(*args, **kwargs):
+        raise OSError('cannot write project')
+
+    with monkeypatch.context() as failed_save:
+        failed_save.setattr(host, 'save_to', cannot_save)
+        host.load_path(path_b)
+        wait(app, lambda: not host.busy)
+    assert len(prompts) == 2 and host.project_path == path_a and host.roi_bounds() == saved_roi
+    assert 'cannot write project' in host.errors.pop()
+
+    host.load_path(path_b)
+    wait(app, lambda: not host.busy and host.project_path == path_b)
+    assert len(prompts) == 3
+    host.load_path(path_a)
+    wait(app, lambda: not host.busy and host.project_path == path_a)
+    assert host.roi_bounds() == saved_roi
+
+    host.clear_roi()
+    host.load_path(path_b)
+    wait(app, lambda: not host.busy and host.project_path == path_b)
+    assert len(prompts) == 4
+    host.load_path(path_a)
+    wait(app, lambda: not host.busy and host.project_path == path_a)
+    assert host.roi_bounds() == saved_roi and not host.errors
+
+
 def test_project_keeps_current_snapshot_and_opens_lazy_replacement(host,app,tmp_path,monkeypatch):
     intensity,_=volumes()
     paths=[tmp_path/'当前.npz',tmp_path/'另一体积.tiff']

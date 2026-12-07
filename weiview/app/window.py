@@ -113,6 +113,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.job = None
         self.open_operation = None
         self.project_path = None
+        self._project_checkpoint = None
         self._project_objects_file = None
         from weiview.app.edit_history import EditHistory
         self.edit_history = EditHistory(self)
@@ -1218,11 +1219,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         suffix=source.suffix.lower()
         if suffix in ('.iv','.vrml','.wrl'):
             self.import_external(path);return
-        if suffix=='.weiview':self.load_session(path);return
+        if suffix=='.weiview':self.request_open_project(path);return
         if suffix=='.json':
             from weiview.data_io.project_io import read_document_kind
             def open_document(kind):
-                loader=self.load_session if kind=='project' else self.load_scalar_session
+                loader=self.request_open_project if kind=='project' else self.load_scalar_session
                 loader(path)
             self.run_open_job('识别项目或 FLIM 设置',path,lambda cancel,progress:read_document_kind(path),open_document)
             return
@@ -1232,7 +1233,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
 
     def open_recent_source(self,path,metadata):
         if self.busy:return
-        if metadata.get('kind')=='project':self.load_session(path);return
+        if metadata.get('kind')=='project':self.request_open_project(path);return
         if metadata.get('scalar_session'):self.load_scalar_session(path,display=metadata);return
         record=metadata.get('scalar_display')
         if record and record.get('time_series'):
@@ -5225,9 +5226,24 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             name=path.name+'.objects-'+uuid4().hex[:12]+'.npz'
         return name
 
-    def _save_project_to(self,path):
+    def _project_signature(self):
+        """记录已应用的项目状态，无需扫描像素或重写工程。"""
+        if self.display_timer.isActive():
+            self.apply_display()
+        dataset = self.dataset
+        state = self.project_state()
+        state.pop('table_rows', None)
+        state.pop('scene_selection', None)
+        state['dataset_metadata'] = (dataset.name, dataset.spacing, dataset.unit, dataset.channel_names,
+                                     dataset.frame_times, dataset.time_origin, dataset.spatial_provenance)
+        results = tuple((obj['scene_uid'], id(obj['result'])) for obj in self.objects)
+        return id(dataset.data), results, json.dumps(state, ensure_ascii=False, separators=(',', ':'))
+
+    def _save_project_to(self,path,*,on_saved=None):
         source=self.dataset;pixels=source.data
-        try:prepared=self.prepare_session()
+        try:
+            prepared = self.prepare_session()
+            checkpoint = self._project_signature()
         except ValueError as exc:self.error(str(exc));return
         objects_name=self._project_archive_name(path)
         def current():return self.dataset is source and source.data is pixels
@@ -5245,15 +5261,55 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             from weiview.data_io.project_volumes import rebase_retained_volumes
             project=self.project_path.resolve()
             rebase_retained_volumes(scene_sources(self),prepared[1],project,project.parent/objects_name)
+            self._project_checkpoint = checkpoint
             self.arena_session.remember(project,update_open_directory=False)
             self.settings.setValue('last_save_directory',str(path.parent))
             self.statusBar().showMessage(f'项目已保存 · {project}',12000)
+            if on_saved is not None:
+                on_saved()
         self.run_job('保存项目',write,saved)
 
     def open_project(self):
         directory=Path(self.project_path).parent if self.project_path else self.save_destination('session.weiview').parent
         path,_=QtWidgets.QFileDialog.getOpenFileName(self,'打开维观项目',str(directory),'维观项目 (*.weiview *.json)')
-        if path:self.load_session(path)
+        if path:self.request_open_project(path)
+
+    def request_open_project(self, path):
+        if self._window_closed or self.busy or (self.lifetime_dialog and self.lifetime_dialog.running):
+            return
+        if self.dataset is None or not self.project_path or self._project_signature() == self._project_checkpoint:
+            self.load_session(path)
+            return
+
+        active_project = self.project_path
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setWindowTitle('工程有未保存的修改')
+        dialog.setText('打开另一个工程前，是否保存当前修改？')
+        dialog.setInformativeText(Path(active_project).name)
+        dialog.setIcon(QtWidgets.QMessageBox.Warning)
+        save, discard, cancel = (QtWidgets.QMessageBox.Save, QtWidgets.QMessageBox.Discard,
+                                 QtWidgets.QMessageBox.Cancel)
+        dialog.setStandardButtons(save | discard | cancel)
+        for button, text in ((save, '保存并打开'), (discard, '不保存并打开'), (cancel, '取消')):
+            dialog.button(button).setText(text)
+        dialog.setDefaultButton(save)
+        dialog.setEscapeButton(cancel)
+        answer = dialog.exec_()
+        dialog.deleteLater()
+        if self._window_closed or self.project_path != active_project:
+            return
+
+        def after_save():
+            if self._project_signature() == self._project_checkpoint:
+                self.load_session(path)
+            else:
+                self.statusBar().showMessage('保存期间又有修改，已保留当前工程。', 10000)
+
+        if answer == save:
+            self.stop_time_playback()
+            self._save_project_to(Path(active_project), on_saved=after_save)
+        elif answer == discard:
+            self.load_session(path)
 
     def import_coordinate_table(self):
         """Preview a bounded external table, then validate fully before one append."""
@@ -5637,7 +5693,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self.restore_workspace_view(view_state)
         elif ds.shape[-3]==1 and scalar is None:
             self.show_dataset_view()
-        if not preserve_sources:self.arena_session.remember(project)
+        if not preserve_sources:
+            self._project_checkpoint = self._project_signature()
+            self.arena_session.remember(project)
 
     def snapshot(self):
         self.export_snapshot()
