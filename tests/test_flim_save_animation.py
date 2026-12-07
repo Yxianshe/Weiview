@@ -1407,12 +1407,21 @@ def test_snapshot_rejects_a_changed_flim_view_and_records_the_actual_jpeg(host, 
     host.export_snapshot()
     assert not stale_bar.exists() and '请重新导出快照' in host.statusBar().currentMessage()
     jpg = tmp_path / 'capture.jpg'
+    previews = []
+
+    def preview(dialog, image, dimensions):
+        previews.append((image.copy(), dimensions))
+        assert not jpg.exists()
+
+    monkeypatch.setattr(snapshot, 'show_snapshot_preview', preview)
 
     def configure(dialog):
         dialog.transparent.setChecked(True)
         dialog.size_mode.setCurrentIndex(dialog.size_mode.findData('fixed'))
         dialog.width_px.setValue(96)
         dialog.height_px.setValue(64)
+        dialog.format.setCurrentIndex(dialog.format.findData('jpeg'))
+        dialog.preview_button.click()
         return QtWidgets.QDialog.Accepted
 
     monkeypatch.setattr(snapshot.SnapshotDialog, 'exec_', configure)
@@ -1426,6 +1435,8 @@ def test_snapshot_rejects_a_changed_flim_view_and_records_the_actual_jpeg(host, 
     with Image.open(jpg) as image:
         assert image.mode == 'RGB' and image.size == (96, 64)
         assert image.getpixel((0, 0)) == (255, 255, 255)
+    assert len(previews) == 1 and previews[0][1] == (96, 64)
+    assert previews[0][0].pixelColor(0, 0).getRgb() == (255, 255, 255, 255)
     metadata = json.loads(jpg.with_suffix('.jpg.json').read_text(encoding='utf-8'))
     assert 'flim' not in metadata
     assert metadata['export']['format'] == 'jpeg'

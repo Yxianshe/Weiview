@@ -5726,6 +5726,39 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 size = (fitted.width(), fitted.height()) if fitted is not None else None
                 return snapshot_scale_regions(self, width, height, scale_planes, size)
             dialog.set_scale_bar_context(scale_unit, scale_hint, scale_regions)
+
+            def capture_output(settings, requested_scale):
+                if not unchanged():
+                    return None
+                width, height = settings['width'], settings['height']
+                section_size = None
+                if section:
+                    image = QtGui.QImage(width, height, QtGui.QImage.Format_RGB888)
+                    from weiview.app.theme import TOKENS
+                    image.fill(QtGui.QColor(TOKENS['window']))
+                    pix = self.sections.grab().scaled(width, height, QtCore.Qt.KeepAspectRatio,
+                                                       QtCore.Qt.SmoothTransformation)
+                    pix.setDevicePixelRatio(1)
+                    section_size = pix.width(), pix.height()
+                    painter = QtGui.QPainter(image)
+                    painter.drawPixmap((width-pix.width())//2, (height-pix.height())//2, pix)
+                    painter.end()
+                    ptr = image.bits()
+                    ptr.setsize(image.byteCount())
+                    pixels = np.frombuffer(ptr, np.uint8).reshape(height, image.bytesPerLine())
+                    pixels = pixels[:, :width*3].reshape(height, width, 3).copy()
+                else:
+                    self.view._settled()
+                    pixels = capture_view(self.view, width, height, settings['transparent'])
+                if not unchanged():
+                    return None
+                bars = []
+                if requested_scale is not None:
+                    regions = snapshot_scale_regions(self, width, height, scale_planes, section_size)
+                    pixels, bars = paint_snapshot_scale_bars(pixels, regions, scale_unit, requested_scale)
+                return pixels, bars
+
+            dialog.set_preview_renderer(capture_output)
             if tiff_only:dialog.format.setEnabled(False)
             if dialog.exec_()!=QtWidgets.QDialog.Accepted or not unchanged():return
             settings=dialog.settings();profile=dialog.preferences();path=None
@@ -5749,25 +5782,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 suffix=Path(path).suffix.lower()
                 if suffix in ('.tif','.tiff','.png','.jpg','.jpeg'):
                     profile['format']='tiff' if suffix in ('.tif','.tiff') else 'jpeg' if suffix in ('.jpg','.jpeg') else 'png'
-            if section:
-                image=QtGui.QImage(settings['width'],settings['height'],QtGui.QImage.Format_RGB888)
-                from weiview.app.theme import TOKENS
-                image.fill(QtGui.QColor(TOKENS['window']))
-                pix=self.sections.grab().scaled(settings['width'],settings['height'],QtCore.Qt.KeepAspectRatio,QtCore.Qt.SmoothTransformation)
-                pix.setDevicePixelRatio(1)
-                painter=QtGui.QPainter(image)
-                painter.drawPixmap((image.width()-pix.width())//2,(image.height()-pix.height())//2,pix);painter.end()
-                ptr=image.bits();ptr.setsize(image.byteCount())
-                pixels=np.frombuffer(ptr,np.uint8).reshape(image.height(),image.bytesPerLine())[:,:image.width()*3].reshape(image.height(),image.width(),3).copy()
-            else:
-                self.view._settled()
-                pixels=capture_view(self.view,settings['width'],settings['height'],settings['transparent'])
-            if not unchanged():return
-            bars=[]
-            if requested_scale is not None:
-                regions=snapshot_scale_regions(self,settings['width'],settings['height'],scale_planes,
-                                                (pix.width(),pix.height()) if section else None)
-                pixels,bars=paint_snapshot_scale_bars(pixels,regions,scale_unit,requested_scale)
+            captured = capture_output(settings, requested_scale)
+            if captured is None:
+                return
+            pixels, bars = captured
             if to_clipboard:
                 pixels=np.ascontiguousarray(pixels)
                 fmt=QtGui.QImage.Format_RGBA8888 if pixels.shape[2]==4 else QtGui.QImage.Format_RGB888

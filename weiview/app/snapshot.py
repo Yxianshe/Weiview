@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 
 
 def _pixel_size(value, name):
@@ -27,6 +27,7 @@ class SnapshotDialog(QtWidgets.QDialog):
         height = _pixel_size(height, 'height')
         self._window_size=(width,height);self._fixed_size=(1920,1080)
         self._loading=False;self._transparency_available=True;self._clipboard=False
+        self._preview_renderer = None
         self.setWindowTitle('快照导出 · Snapshot')
         self.resize(500,620);self.setMinimumSize(360,260)
         from weiview.app.widgets import heading, note as hint, NoWheelEdits
@@ -90,6 +91,8 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('导出')
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setProperty('role', 'primary')
         self.buttons.button(QtWidgets.QDialogButtonBox.Cancel).setText('取消')
+        self.preview_button = self.buttons.addButton('预览画面', QtWidgets.QDialogButtonBox.ActionRole)
+        self.preview_button.clicked.connect(self._preview_output)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -114,6 +117,27 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.preferences() # report invalid active directory before accepting
         return dict(width=self.width_px.value(), height=self.height_px.value(),
                     dpi=self.dpi.value(), transparent=self.transparent.isChecked() and self._transparency_available)
+
+    def set_preview_renderer(self, renderer):
+        self._preview_renderer = renderer
+        self._update_scale_preview()
+
+    def _preview_output(self):
+        try:
+            settings = self.settings()
+            captured = self._preview_renderer(settings, self.requested_scale_bar())
+            if captured is None:
+                self.error_label.setText('视图已改变，请重新打开快照导出。')
+                return
+            pixels, _ = captured
+            size = settings['width'], settings['height']
+            jpeg = not self._clipboard and self.format.currentData() == 'jpeg'
+            image = snapshot_preview_image(pixels, jpeg=jpeg)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.error_label.setText(str(error))
+            return
+        self.error_label.clear()
+        show_snapshot_preview(self, image, size)
 
     def set_scale_bar_context(self, unit, hint, regions_for_size=None):
         self._scale_unit = unit
@@ -144,6 +168,7 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.scale_summary.setText(error or summary)
         self.scale_summary.setVisible(bool(error or summary))
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(not error)
+        self.preview_button.setEnabled(not error and self._preview_renderer is not None)
 
     def requested_scale_bar(self):
         if not self.scale_bar.isChecked():
@@ -239,6 +264,63 @@ class SnapshotDialog(QtWidgets.QDialog):
     def keyPressEvent(self,event):
         if event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):event.accept();return
         super().keyPressEvent(event)
+
+
+def snapshot_preview_image(pixels, *, jpeg=False):
+    """将导出的 RGB/RGBA 像素转换为屏幕预览，JPEG 透明区在白底合成。"""
+    pixels = np.ascontiguousarray(pixels)
+    height, width, channels = pixels.shape
+    fmt = QtGui.QImage.Format_RGBA8888 if channels == 4 else QtGui.QImage.Format_RGB888
+    source = QtGui.QImage(pixels.data, width, height, pixels.strides[0], fmt)
+    scale = min(1., 690 / width, 450 / height)
+    if scale < 1:
+        size = QtCore.QSize(max(1, round(width * scale)), max(1, round(height * scale)))
+        source = source.scaled(size, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+    if not jpeg or channels != 4:
+        return source.copy()
+    image = QtGui.QImage(source.size(), QtGui.QImage.Format_RGB888)
+    image.fill(QtCore.Qt.white)
+    painter = QtGui.QPainter(image)
+    painter.drawImage(0, 0, source)
+    painter.end()
+    return image
+
+
+def show_snapshot_preview(parent, image, dimensions):
+    from weiview.app.widgets import note
+
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setWindowTitle('快照画面预览')
+    body = QtWidgets.QVBoxLayout(dialog)
+    width, height = dimensions
+    caption = f'输出尺寸 {width} × {height} px'
+    screen = QtWidgets.QLabel()
+    if image.hasAlphaChannel():
+        caption += ' · 方格表示透明区域'
+        tile = QtGui.QPixmap(16, 16)
+        tile.fill(QtGui.QColor('#30343e'))
+        painter = QtGui.QPainter(tile)
+        painter.fillRect(0, 0, 8, 8, QtGui.QColor('#424752'))
+        painter.fillRect(8, 8, 8, 8, QtGui.QColor('#424752'))
+        painter.end()
+        pixels = QtGui.QPixmap(image.size())
+        painter = QtGui.QPainter(pixels)
+        painter.fillRect(pixels.rect(), QtGui.QBrush(tile))
+        painter.drawImage(0, 0, image)
+        painter.end()
+    else:
+        pixels = QtGui.QPixmap.fromImage(image)
+    screen.setPixmap(pixels)
+    body.addWidget(note(caption))
+    body.addWidget(screen, 0, QtCore.Qt.AlignHCenter)
+    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    buttons.button(QtWidgets.QDialogButtonBox.Close).setText('关闭预览')
+    buttons.rejected.connect(dialog.reject)
+    body.addWidget(buttons)
+    try:
+        dialog.exec_()
+    finally:
+        dialog.deleteLater()
 
 
 def capture_view(view, width, height, transparent=False):
