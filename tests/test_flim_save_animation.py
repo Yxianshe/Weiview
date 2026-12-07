@@ -1535,6 +1535,22 @@ def test_flim_preset_keeps_calibrated_ranges_and_applies_editable_values(host, a
     assert controller.render_preset.currentData() is None
     assert host.view.mode == 'mip' and not host.errors
 
+    manual = controller.parameters()
+    camera = host.view.camera_state()
+    controller.render_preset.activated.emit(controller.render_preset.findData('blend'))
+    controller.intensity_high.setText('56')
+    controller.lifetime_low.setText('2.52')
+    preset = controller.parameters()
+    controller.apply_display()
+    wait(app, lambda: not controller.running and controller.result['config'] == preset)
+    assert controller.compare_preset.isEnabled()
+    controller.compare_preset.click()
+    wait(app, lambda: not controller.running and controller.result['config'] == manual)
+    assert host.view.camera_state() == camera
+    controller.compare_preset.click()
+    wait(app, lambda: not controller.running and controller.result['config'] == preset)
+    assert host.view.camera_state() == camera
+
 
 @pytest.mark.parametrize('dtype,scene_rendering', (
     (np.float32, 'standard'), (np.float64, 'standard'), (np.float32, 'structure'),

@@ -168,6 +168,7 @@ class LifetimeDialog(QtWidgets.QDialog):
         self.prepare_display=lambda config:config
         self._loading=True;self._rendering=False;self._pending_refresh=False;self._pending_auto_range=False;self._sliders={};self._projection_cache=None
         self._preset_opacity_mode = None
+        self._preset_comparison = None
         self._live_timer=QtCore.QTimer(self);self._live_timer.setSingleShot(True);self._live_timer.setInterval(180)
         self._live_timer.timeout.connect(self._refresh_due)
         self._histogram_timer = QtCore.QTimer(self)
@@ -198,13 +199,21 @@ class LifetimeDialog(QtWidgets.QDialog):
         data_hint=note('名称和单位用于色条。轴改名只改显示标题，不会调换XYZ数据。');data_hint.setWordWrap(True);data_layout.addWidget(data_hint);data_layout.addStretch()
         depth_layout.addLayout(depth_form)
         preset_form = QtWidgets.QFormLayout()
+        preset_form.setRowWrapPolicy(preset_form.WrapLongRows)
         self.render_preset = QtWidgets.QComboBox()
         self.render_preset.setAccessibleName('FLIM 渲染预设')
         self.render_preset.addItem('自定义', None)
         for key, (title, *_values) in FLIM_RENDER_PRESETS.items():
             self.render_preset.addItem(title, key)
         self.render_preset.setToolTip('套用三维方式、Gamma 和不透明度。保留当前强度范围、寿命色阶、色表和阈值。')
-        preset_form.addRow('渲染预设', self.render_preset)
+        self.compare_preset = QtWidgets.QPushButton('切换对比')
+        self.compare_preset.setToolTip('在套用预设前后的强度范围、寿命色阶、Gamma、不透明度和三维方式之间切换。')
+        preset_row = QtWidgets.QWidget()
+        preset_row_layout = QtWidgets.QHBoxLayout(preset_row)
+        preset_row_layout.setContentsMargins(0, 0, 0, 0)
+        preset_row_layout.addWidget(self.render_preset, 1)
+        preset_row_layout.addWidget(self.compare_preset)
+        preset_form.addRow('渲染预设', preset_row)
         color_layout.addLayout(preset_form)
         color_group=QtWidgets.QGroupBox('色彩映射');color_form=QtWidgets.QFormLayout(color_group)
         color_form.setRowWrapPolicy(color_form.WrapLongRows);color_layout.addWidget(color_group)
@@ -328,6 +337,7 @@ class LifetimeDialog(QtWidgets.QDialog):
         self.palette.currentIndexChanged.connect(self._commit_edit);self.projection_method.currentIndexChanged.connect(self._commit_edit)
         self.range_mode.currentIndexChanged.connect(self._preset_changed)
         self.render_preset.activated.connect(self._select_render_preset)
+        self.compare_preset.clicked.connect(self._compare_render_preset)
         self.brightness_rgb.toggled.connect(self._commit_edit);self.volume_mode.currentIndexChanged.connect(self._commit_edit)
         self.reverse.toggled.connect(self._commit_edit);self.positive_only.toggled.connect(self._commit_edit)
         self.show_colorbar.toggled.connect(self._colorbar_changed)
@@ -419,6 +429,10 @@ class LifetimeDialog(QtWidgets.QDialog):
         if self.data is None or self.host_busy() or (self.running and not self._rendering):
             self._sync_render_preset()
             return
+        try:
+            self._preset_comparison = self.parameters()
+        except ValueError:
+            self._preset_comparison = dict(self.result['config']) if self.result is not None else None
         _, mode, gamma, opacity = values
         self._loading = True
         try:
@@ -429,6 +443,32 @@ class LifetimeDialog(QtWidgets.QDialog):
         finally:
             self._loading = False
         self._commit_edit()
+        self._enable()
+
+    def _compare_render_preset(self):
+        if self._preset_comparison is None or self.data is None or self.running or self.host_busy():
+            return
+        previous = self._preset_comparison
+        try:
+            self._preset_comparison = self.parameters()
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        mode = previous['volume_mode']
+        fields = (self.intensity_low, self.intensity_high, self.lifetime_low, self.lifetime_high,
+                  self.gamma, self.opacity)
+        values = (*previous['intensity_range'], *previous['lifetime_range'],
+                  previous['gamma'], previous['opacity'])
+        self._loading = True
+        try:
+            self.volume_mode.setCurrentIndex(self.volume_mode.findData(mode))
+            for field, value in zip(fields, values):
+                self._set_number(field, value)
+            self._preset_opacity_mode = mode
+        finally:
+            self._loading = False
+        self._commit_edit()
+        self.apply_display()
 
     def _colorbar_changed(self,visible):
         if hasattr(self.view,'set_colorbar_visible'):self.view.set_colorbar_visible(visible)
@@ -459,6 +499,7 @@ class LifetimeDialog(QtWidgets.QDialog):
         self.save_button.setEnabled(self.data is not None and not self.running)
         self.auto_button.setEnabled(self.data is not None and not self.running)
         self.render_preset.setEnabled(self.data is not None and (not self.running or self._rendering))
+        self.compare_preset.setEnabled(self.data is not None and self._preset_comparison is not None and not self.running)
         try:current=self.result is not None and self.parameters()==self.result['config']
         except ValueError:current=False
         for b in (self.export_button,self.numeric_button):b.setEnabled(current and not self.running)
@@ -495,6 +536,7 @@ class LifetimeDialog(QtWidgets.QDialog):
         self.excluded_regions=c['excluded_regions']
         self.pair_config=dict(c)
         self._preset_opacity_mode = None
+        self._preset_comparison = None
         self._live_timer.stop();self._pending_refresh=False;self._pending_auto_range=False;self._loading=True
         self.data=data;self.result=None;self._projection_cache=None
         self.value_name.setText(c['value_name']);self.value_unit.setText(c['value_unit']);self.positive_only.setChecked(c['positive_only'])
