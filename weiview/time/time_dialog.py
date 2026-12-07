@@ -127,7 +127,7 @@ class AddTimeDialog(_TimeDialog):
         except (ValueError, TypeError, OverflowError) as error:
             self.output_summary.setText('无法追加时间帧。')
             self.output_summary.setToolTip('')
-            self._status('请检查 CZYX、物理校准和时间信息：' + str(error), False)
+            self._status(str(error), False)
         else:
             self._output(plan['shape'], plan['dtype'])
             self.output_summary.setText(self.output_summary.text() + '\n' + _timeline(times, origin))

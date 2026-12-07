@@ -3,8 +3,7 @@ import math
 
 import numpy as np
 
-from weiview.measurements.calibration_core import can_convert_units, convert_spacing, validate_spacing
-from weiview.data_io.data import VolumeDataset
+from weiview.data_io.data import VolumeDataset, sampled_grid_conflict
 from weiview.preprocessing.mask_channel_core import lossless_cast
 
 __all__ = ['plan_add_channels', 'append_channels', 'delete_channels']
@@ -36,37 +35,22 @@ def plan_add_channels(target, source, *, align_by_index=False):
         raise ValueError('align_by_index must be a Python boolean')
     target_shape = tuple(int(size) for size in target.shape)
     source_shape = tuple(int(size) for size in source.shape)
-    a=getattr(target,'frame_times',None);b=getattr(source,'frame_times',None)
-    if a is not None and b is not None and (a!=b or target.time_origin!=source.time_origin):
-        raise ValueError('Channel time axes differ; explicit time alignment is required')
     if target_shape[:1] + target_shape[2:] != source_shape[:1] + source_shape[2:]:
-        raise ValueError('Target and source TZYX dimensions must match exactly')
+        raise ValueError('时间帧数量及 XYZ 尺寸须一致。')
+    if target.frame_times is not None and source.frame_times is not None and (
+            target.frame_times != source.frame_times or target.time_origin != source.time_origin):
+        raise ValueError('帧时间或时间原点不同。请先对齐时间轴，再添加通道。')
 
-    target_spacing = validate_spacing(target.spacing)
-    source_spacing = validate_spacing(source.spacing)
-    calibration_matches = False
-    if can_convert_units(source.unit, target.unit):
-        try:
-            converted = convert_spacing(source_spacing, source.unit, target.unit)
-        except ValueError:
-            # Finite input spacing can overflow or underflow a unit conversion.
-            # Explicit index alignment also permits this calibration mismatch.
-            pass
-        else:
-            calibration_matches = bool(np.allclose(converted, target_spacing,
-                                                   rtol=1e-9, atol=0))
-    elif source.unit == target.unit:
-        calibration_matches = bool(np.allclose(source_spacing, target_spacing,
-                                               rtol=1e-9, atol=0))
-    if not calibration_matches and not align_by_index:
-        raise ValueError('Channel calibration differs; explicit align_by_index=True is required')
+    conflict = sampled_grid_conflict(target, source)
+    if conflict and not align_by_index:
+        raise ValueError(f'{conflict}。可勾选「按体素索引对齐」沿用目标标定。')
 
     shape = (target_shape[0], target_shape[1] + source_shape[1]) + target_shape[2:]
     dtype = np.result_type(target.data.dtype, source.data.dtype)
     _check_size(shape, dtype)
     return dict(shape=shape, dtype=str(dtype),
                 channel_names=_names(target) + _names(source),
-                calibration_overridden=not calibration_matches)
+                calibration_overridden=bool(conflict))
 
 
 def append_channels(target, source, *, align_by_index=False, cancel=None):

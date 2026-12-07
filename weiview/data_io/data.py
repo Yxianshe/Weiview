@@ -555,6 +555,16 @@ def calibration_metadata(dataset):
                 calibrated_axes=list(dataset.spatial_provenance.get('calibrated_axes','XYZ' if dataset.unit!='px' else '')))
 
 
+def sampled_grid_conflict(reference, actual):
+    """比较等尺寸数据的采样间距。单点轴没有体素间距。"""
+    axes = [axis for axis, count in zip('XYZ', reversed(reference.shape[-3:])) if count > 1]
+    expected, found = calibration_metadata(reference), calibration_metadata(actual)
+    if all(grid['unit'] == 'px' and not grid['calibrated_axes'] for grid in (expected, found)):
+        # 无物理标定的像素网格也可能有不同的索引步长。
+        expected['calibrated_axes'] = found['calibrated_axes'] = axes
+    return calibration_conflict(expected, found, axes=axes)
+
+
 def roi_metadata(dataset, bounds):
     from weiview.scene.roi_box_core import validate_bounds, world_edges
     xyz = validate_bounds(bounds, dataset.shape[-3:])

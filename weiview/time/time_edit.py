@@ -1,8 +1,7 @@
 """Exact time-axis pixel operations. Physical timestamps are not synthesized."""
 import math
 import numpy as np
-from weiview.data_io.data import VolumeDataset
-from weiview.measurements.calibration_core import can_convert_units, convert_spacing, validate_spacing
+from weiview.data_io.data import VolumeDataset, sampled_grid_conflict
 from weiview.preprocessing.mask_channel_core import lossless_cast
 
 
@@ -14,20 +13,21 @@ def _size(shape,dtype):
     if math.prod(shape)>np.iinfo(np.intp).max//dtype.itemsize:raise ValueError('Time output exceeds platform array limit')
 
 
-def plan_append_time(target,source,*,align_by_index=False):
+def plan_append_time(target, source, *, align_by_index=False):
     """Metadata-only CZYX/calibration/dtype planning, channel order is positional."""
-    if type(align_by_index) is not bool:raise ValueError('align_by_index must be a boolean')
-    if tuple(target.shape[1:])!=tuple(source.shape[1:]):raise ValueError('Source and target CZYX must match exactly')
-    a=validate_spacing(target.spacing);b=validate_spacing(source.spacing);matches=False
-    if can_convert_units(source.unit,target.unit):
-        try:b=convert_spacing(b,source.unit,target.unit)
-        except ValueError:pass
-        else:matches=bool(np.allclose(a,b,rtol=1e-9,atol=0))
-    elif source.unit==target.unit:matches=bool(np.allclose(a,b,rtol=1e-9,atol=0))
-    if not matches and not align_by_index:raise ValueError('Time calibration differs; explicit align_by_index=True is required')
-    shape=(target.shape[0]+source.shape[0],*target.shape[1:]);dtype=np.result_type(target.data.dtype,source.data.dtype)
-    _size(shape,dtype)
-    return dict(shape=shape,dtype=str(dtype),calibration_overridden=not matches)
+    if type(align_by_index) is not bool:
+        raise ValueError('align_by_index must be a boolean')
+    if tuple(target.shape[1:]) != tuple(source.shape[1:]):
+        raise ValueError('通道数量及 XYZ 尺寸须一致。')
+
+    conflict = sampled_grid_conflict(target, source)
+    if conflict and not align_by_index:
+        raise ValueError(f'{conflict}。可勾选「按体素索引对齐」沿用目标标定。')
+
+    shape = (target.shape[0] + source.shape[0], *target.shape[1:])
+    dtype = np.result_type(target.data.dtype, source.data.dtype)
+    _size(shape, dtype)
+    return dict(shape=shape, dtype=str(dtype), calibration_overridden=bool(conflict))
 
 
 def _derive(target,data,times,origin):

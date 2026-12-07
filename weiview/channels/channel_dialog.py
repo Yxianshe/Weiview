@@ -31,14 +31,12 @@ class _ChannelDialog(ImageProcessWindow):
         super().__init__(parent)
         self.setModal(True)
         self._shell(title, (560, 620))
+        self.status = _label('')
         for label in self.findChildren(QtWidgets.QLabel):
             label.setTextFormat(QtCore.Qt.PlainText)
             label.setWordWrap(True)
 
     def _actions(self, title):
-        self.content.addWidget(_label('保留有效分析和测量；删除通道时只移除实际依赖。Ctrl+Z 恢复操作前的图像与场景。'))
-        self.status = _label('')
-        self.content.addWidget(self.status)
         self.content.addStretch()
         self.footer.addStretch()
         self.apply_button = QtWidgets.QPushButton(title)
@@ -72,11 +70,11 @@ class AddChannelsDialog(_ChannelDialog):
         self._target, self._source = target, source
         self.content.addWidget(_metadata(target, '目标图像'))
         self.content.addWidget(_metadata(source, '源图像'))
-        self.content.addWidget(_label('将源图像的全部通道添加到目标图像。'))
         self.align_by_index = QtWidgets.QCheckBox('按体素索引对齐')
         self.align_by_index.setChecked(False)
         self.align_by_index.setToolTip('沿用目标间距和单位，不进行配准或重采样。')
         self.content.addWidget(self.align_by_index)
+        self.content.addWidget(self.status)
         self.output_summary = _label('')
         self.content.addWidget(self.output_summary)
         self._actions('添加全部通道')
@@ -98,23 +96,18 @@ class AddChannelsDialog(_ChannelDialog):
     def _refresh(self, *_):
         try:
             plan = self._plan()
-        except (ValueError, TypeError, OverflowError):
+        except (ValueError, TypeError, OverflowError) as error:
             self.apply_button.setEnabled(False)
             self.output_summary.setText('无法生成输出图像。')
             self.output_summary.setToolTip('')
-            target_shape, source_shape = self._target.shape, self._source.shape
-            if (target_shape[0], *target_shape[2:]) != (source_shape[0], *source_shape[2:]):
-                self.status.setText('时间帧或 XYZ 尺寸不一致，无法添加。')
-            else:
-                self.status.setText('无法添加，请检查校准、图像类型和输出大小。')
-                if not self.align_by_index.isChecked():
-                    try:
-                        preview = self._plan(align_by_index=True)
-                    except (ValueError, TypeError, OverflowError):
-                        pass
-                    else:
-                        self._output(preview['shape'], preview['dtype'])
-                        self.status.setText('校准不一致；可勾选按体素索引对齐。')
+            self.status.setText(str(error))
+            if not self.align_by_index.isChecked():
+                try:
+                    preview = self._plan(align_by_index=True)
+                except (ValueError, TypeError, OverflowError):
+                    pass
+                else:
+                    self._output(preview['shape'], preview['dtype'])
         else:
             self._output(plan['shape'], plan['dtype'])
             self.apply_button.setEnabled(True)
@@ -159,6 +152,8 @@ class DeleteChannelsDialog(_ChannelDialog):
         self.content.addWidget(self.output_summary)
         self.flim_notice = _label('删除当前 FLIM 的强度通道会解除配对。撤销可恢复。')
         self.content.addWidget(self.flim_notice)
+        self.content.addWidget(_label('保留有效分析和测量；删除通道时只移除实际依赖。Ctrl+Z 恢复操作前的图像与场景。'))
+        self.content.addWidget(self.status)
         self._actions('删除所选通道')
         self.channels.itemChanged.connect(self._refresh)
         self.select_all_button.clicked.connect(lambda: self._check_all(QtCore.Qt.Checked))

@@ -1,8 +1,7 @@
 """Explicit intensity/value source pairing, shared with the scene catalog."""
 from pathlib import Path
-from weiview.data_io.data import VolumeDataset, calibration_metadata
+from weiview.data_io.data import VolumeDataset, sampled_grid_conflict
 from weiview.data_io.multiple_data import read_source
-from weiview.measurements.calibration_core import calibration_conflict
 
 
 def validate_flim_spatial_grid(reference, actual, *, roles=('强度', '寿命 / 数值')):
@@ -13,12 +12,7 @@ def validate_flim_spatial_grid(reference, actual, *, roles=('强度', '寿命 / 
 
         first, second = roles
         raise ValueError(f'尺寸不同（X × Y × Z）。{first} {xyz(reference)}，{second} {xyz(actual)}。')
-    axes = [axis for axis, count in zip('XYZ', reversed(reference.shape[-3:])) if count > 1]
-    a, b = calibration_metadata(reference), calibration_metadata(actual)
-    if all(grid['unit'] == 'px' and not grid['calibrated_axes'] for grid in (a, b)):
-        # Index-space datasets can explicitly use different pixel-grid steps.
-        a['calibrated_axes'] = b['calibrated_axes'] = axes
-    issue = calibration_conflict(a, b, axes=axes)
+    issue = sampled_grid_conflict(reference, actual)
     if issue:
         raise ValueError(issue)
 

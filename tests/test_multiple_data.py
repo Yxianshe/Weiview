@@ -1,9 +1,14 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
+
+from weiview.channels.channel_edit import append_channels
 from weiview.data_io.data import VolumeDataset, save_dataset
 from weiview.data_io.multiple_data import combine_datasets
 from weiview.scalar.scalar_sources import load_selected_pair
 from weiview.data_io.multiple_data import read_source
+from weiview.time.time_edit import append_time
 
 
 def dataset(value, name='source', spacing=(1, 1, 1)):
@@ -24,6 +29,33 @@ def test_overlay_rejects_different_grids_without_changing_inputs():
     a, b = dataset(2), dataset(8, spacing=(2, 1, 1))
     with pytest.raises(ValueError): combine_datasets([a, b])
     assert np.all(a.data == 2) and np.all(b.data == 8)
+
+
+@pytest.mark.parametrize('append,axis', [(append_channels, 1), (append_time, 0)])
+def test_append_checks_spatial_calibration_on_sampled_axes(append, axis):
+    plane = np.full((1, 4, 7), 2, dtype=np.uint16)
+    target = VolumeDataset(plane, spacing=(.25, .5, 1), unit='µm',
+                           spatial_provenance={'calibrated_axes': ['X', 'Y']})
+    source = VolumeDataset(plane * 4, spacing=(250, 500, 2000), unit='nm',
+                           spatial_provenance={'calibrated_axes': ['X', 'Y', 'Z']})
+    result = append(target, source)
+    output = result['dataset']
+    assert not result['summary']['calibration_overridden']
+    np.testing.assert_array_equal(output.data, np.concatenate((target.data, source.data), axis=axis))
+    assert output.spacing == target.spacing and output.unit == target.unit
+    assert output.spatial_provenance == target.spatial_provenance
+
+    source_volume = replace(source, data=np.repeat(source.data, 3, axis=2))
+    target_volume = replace(target, data=np.repeat(target.data, 3, axis=2), spacing=(.25, .5, 2))
+    with pytest.raises(ValueError, match='标定轴.*XY.*XYZ'):
+        append(target_volume, source_volume)
+    result = append(target_volume, source_volume, align_by_index=True)
+    assert result['summary']['calibration_overridden']
+    assert result['dataset'].spatial_provenance == target.spatial_provenance
+
+    shifted = replace(source, spacing=(300, 500, 2000))
+    with pytest.raises(ValueError, match='间距.*0.25.*300'):
+        append(target, shifted)
 
 
 def test_pair_does_not_require_matching_filenames_or_folders(tmp_path):
@@ -52,7 +84,6 @@ def test_flim_compares_calibrated_axes_and_keeps_intensity_calibration():
     assert pair['spatial_provenance']['calibrated_axes'] == ['X', 'Y']
     np.testing.assert_array_equal(pair['lifetime'], plane * 3)
 
-    from dataclasses import replace
     volume = np.repeat(plane, 3, axis=0)
     intensity = replace(intensity, data=volume, spacing=(.25, .5, 2))
     lifetime = replace(lifetime, data=volume, spacing=(.25, .5, 2), unit='µm')
