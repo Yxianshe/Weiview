@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>维观 · 立方体与细胞</title>
+  <desc>前后两个方框和四条连接边构成立方体，内含有机青绿细胞膜和偏心蓝色细胞核。</desc>
+  <g fill="none" stroke="#8263ee" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="40" y="14" width="72" height="72" rx="5" stroke-width="5" opacity=".56"/>
+    <path d="M18 38 40 16M87 38 110 16M18 108 40 86M88 108 110 86" stroke-width="5.5" opacity=".86"/>
+    <rect x="16" y="38" width="72" height="72" rx="5" stroke-width="6.5"/>
+  </g>
+  <path d="M61 46C68 42 77 45 80 52C85 58 82 64 81 70C79 80 71 84 63 81C55 83 48 77 47 70C43 63 47 53 53 49C56 47 58 48 61 46Z" fill="#1cbeb7" fill-opacity=".12" stroke="#1cbeb7" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M66 56C72 54 77 58 75 64C76 70 70 74 65 71C60 70 59 65 62 61C62 58 64 57 66 56Z" fill="#3d66e9"/>
+</svg>

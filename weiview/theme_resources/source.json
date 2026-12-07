@@ -1,0 +1,12 @@
+{
+  "package": "@fluentui/tokens",
+  "version": "1.0.0-alpha.24",
+  "license": "MIT",
+  "source": "https://github.com/microsoft/fluentui",
+  "tarball": "https://registry.npmjs.org/@fluentui/tokens/-/tokens-1.0.0-alpha.24.tgz",
+  "consumer_package": "@fluentui/react-theme",
+  "consumer_version": "9.2.2",
+  "retrieved": "2026-10-25",
+  "design_kit": "https://fluent2.microsoft.design/get-started/design",
+  "runtime": "Python/Qt loads webLightTheme.json; no JS runtime"
+}

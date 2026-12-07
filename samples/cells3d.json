@@ -1,0 +1,86 @@
+{
+  "dataset": "cells3d",
+  "output_file": "cells3d.ome.tif",
+  "source_institution": "Allen Institute for Cell Science",
+  "individual_authors": null,
+  "distributor": "scikit-image official data repository",
+  "source_revision": "5c090b56df3988d988ff97928e2ef2d2cbe38e1b",
+  "license": "CC0",
+  "license_evidence_url": "https://gitlab.com/scikit-image/data/-/raw/5c090b56df3988d988ff97928e2ef2d2cbe38e1b/README.md",
+  "license_evidence_wording": "origin: Allen Institute for Cell Science; license: CC0",
+  "license_deed_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "documentation_url": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.cells3d",
+  "retrieved_at_utc": "2026-10-28T04:18:11.735102+00:00",
+  "download": {
+    "requested_url": "https://gitlab.com/scikit-image/data/-/raw/5c090b56df3988d988ff97928e2ef2d2cbe38e1b/cells3d.tif",
+    "resolved_url": "https://gitlab.com/scikit-image/data/-/raw/5c090b56df3988d988ff97928e2ef2d2cbe38e1b/cells3d.tif",
+    "http_status": 200,
+    "content_length_header": "11414936",
+    "received_bytes": 11414936
+  },
+  "axes": "ZCYX",
+  "shape": [
+    60,
+    2,
+    256,
+    256
+  ],
+  "dtype": "uint16",
+  "source_tiff_reported_axes": "ZCYX",
+  "channel_names": [
+    "Cell membranes",
+    "Nuclei"
+  ],
+  "physical_size": {
+    "unit": "um",
+    "Z": 0.29,
+    "Y": 0.26,
+    "X": 0.26
+  },
+  "calibration_status": "Verified in official scikit-image dataset documentation",
+  "calibration_evidence_url": "https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.cells3d",
+  "upstream_downsampling_zyx": [
+    1,
+    4,
+    4
+  ],
+  "transformations_this_tool": "OME metadata/container only; no intensity or spatial changes",
+  "output_bytes": 15749716,
+  "validation": {
+    "passed": true,
+    "axes": "ZCYX",
+    "shape": [
+      60,
+      2,
+      256,
+      256
+    ],
+    "dtype": "uint16",
+    "planes": 120,
+    "all_voxels_equal_to_download": true,
+    "ome_dimensions_channels_calibration_checked": true,
+    "ome_dimension_order": "XYCZT",
+    "channel_min_max": [
+      [
+        0,
+        65535
+      ],
+      [
+        0,
+        65535
+      ]
+    ]
+  },
+  "runtime": {
+    "python": "3.13.13",
+    "requests": "2.33.1",
+    "numpy": "2.4.6",
+    "tifffile": "2026.6.1"
+  },
+  "limitations": [
+    "Single Z-stack; no time series or ground-truth segmentation.",
+    "Cell line, individual authors, stain identities and acquisition date unverified.",
+    "Intensity preservation is relative to the distributed downsampled TIFF, not the full-resolution microscope acquisition.",
+    "Round trip checked using tifffile and OME XML; application integration and independent-reader interoperability not tested."
+  ]
+}

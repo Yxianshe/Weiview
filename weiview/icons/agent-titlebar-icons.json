@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "family": "Lucide",
+  "source_url": "https://github.com/lucide-icons/lucide/tree/0.468.0/icons",
+  "version_or_commit": "0.468.0",
+  "license": "ISC",
+  "license_notice": "LICENSE",
+  "variant": "outline",
+  "view_box": "0 0 24 24",
+  "stroke_width": 2.0,
+  "icons": ["x.svg", "external-link.svg", "panel-right.svg"],
+  "exceptions": [],
+  "scope": "New Agent titlebar assets only; does not assert provenance for older application icons."
+}

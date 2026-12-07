@@ -1,0 +1,12 @@
+.venv/
+.runtime/
+temp/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+/pytest-of-*/
+/saved_views/
+/results/
+*.exe
+.env
+.env.*

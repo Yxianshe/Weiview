@@ -1,0 +1,14 @@
+{
+  "axes": "TCZYX",
+  "spacing": [
+    0.52,
+    0.52,
+    0.58
+  ],
+  "unit": "µm",
+  "channel_names": [
+    "Cell membranes",
+    "Nuclei"
+  ],
+  "name": "cells3d · 快速预览"
+}
