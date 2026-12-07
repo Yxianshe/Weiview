@@ -197,6 +197,19 @@ def test_slice_roi_drag_linked_axes_and_clear_from_home(host, app):
     assert host.sections.canvases['XY'].pixmap.pixmap().size() == QtCore.QSize(7,8)
     assert host.sections.canvases['XY'].pixmap.offset() == QtCore.QPointF(3,4)
 
+    host.slice_roi_button.click()
+    assert host.sections.roi_drawing
+    for plane, rect in {'XY': (3, 4, 7, 8), 'XZ': (3, 1, 7, 3), 'YZ': (4, 1, 8, 3)}.items():
+        canvas = host.sections.canvases[plane]
+        sx, sy = canvas.pixel_spacing
+        x, y, width, height = rect
+        assert canvas._roi_reference.rect() == QtCore.QRectF(x*sx, y*sy, width*sx, height*sy)
+        assert canvas.pixmap.offset() == QtCore.QPointF()
+    host.sections.cancel_roi_shortcut.activated.emit()
+    assert not host.sections.roi_drawing
+    assert all(canvas._roi_reference is None for canvas in host.sections.canvases.values())
+    assert host.sections.display_roi == expected
+
     host.brand_header.click()
     assert host.pages.currentWidget() is host.empty and host.clear_roi_action.isEnabled()
     shortcuts = {action.text(): [key.toString() for key in action.shortcuts()]

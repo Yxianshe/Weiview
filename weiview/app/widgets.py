@@ -503,6 +503,7 @@ class SliceCanvas(QtWidgets.QGraphicsView):
         self.roi_drawing = False
         self._roi_start = None
         self._roi_outline = None
+        self._roi_reference = None
         self.pixel_spacing = (1,1)
         self.measuring = False
         self.first_point = None
@@ -673,8 +674,31 @@ class SliceCanvas(QtWidgets.QGraphicsView):
         if self._roi_outline is not None:
             self.scene_.removeItem(self._roi_outline)
             self._roi_outline=None
+        if not enabled:
+            self.set_roi_reference(None)
         if enabled:self.viewport().setCursor(QtCore.Qt.CrossCursor)
         else:self.viewport().unsetCursor()
+
+    def set_roi_reference(self, bounds):
+        """在重画时标出原选区，以体素外缘对齐切片。"""
+        if bounds is None:
+            if self._roi_reference is not None:
+                self.scene_.removeItem(self._roi_reference)
+                self._roi_reference = None
+            return
+        if self._roi_reference is None:
+            pen = QtGui.QPen(QtGui.QColor(245, 248, 255, 210))
+            pen.setStyle(QtCore.Qt.DashLine)
+            pen.setCosmetic(True)
+            pen.setWidthF(1.5)
+            self._roi_reference = self.scene_.addRect(QtCore.QRectF(), pen)
+            self._roi_reference.setZValue(9)
+        self._roi_reference.setRect(self._roi_rect(bounds))
+
+    def _roi_rect(self, bounds):
+        (x0, x1), (y0, y1) = bounds
+        sx, sy = self.pixel_spacing
+        return QtCore.QRectF(x0*sx, y0*sy, (x1-x0+1)*sx, (y1-y0+1)*sy)
 
     def _roi_pairs(self, start, end):
         pairs=[]
@@ -689,7 +713,7 @@ class SliceCanvas(QtWidgets.QGraphicsView):
             point=self.mapToScene(e.pos())
             if self.pixmap is not None and self.image_bounds.contains(point):
                 self._roi_start=(e.pos(),point)
-                pen=QtGui.QPen(QtGui.QColor(TOKENS['science_interaction']),0,QtCore.Qt.DashLine)
+                pen=QtGui.QPen(QtGui.QColor(TOKENS['science_interaction']),0)
                 self._roi_outline=self.scene_.addRect(QtCore.QRectF(),pen)
                 self._roi_outline.setZValue(10)
             e.accept();return
@@ -722,9 +746,8 @@ class SliceCanvas(QtWidgets.QGraphicsView):
 
     def mouseMoveEvent(self,e):
         if self._roi_start is not None:
-            (x0,x1),(y0,y1)=self._roi_pairs(self._roi_start[1],self.mapToScene(e.pos()))
-            sx,sy=self.pixel_spacing
-            self._roi_outline.setRect(x0*sx,y0*sy,(x1-x0+1)*sx,(y1-y0+1)*sy)
+            bounds = self._roi_pairs(self._roi_start[1], self.mapToScene(e.pos()))
+            self._roi_outline.setRect(self._roi_rect(bounds))
             e.accept();return
         if self._pan_start is not None and (e.pos()-self._pan_start).manhattanLength()>=QtWidgets.QApplication.startDragDistance():
             if self.auto_fit:self.zoom_at(self._pan_start,1.)
@@ -917,7 +940,8 @@ class Sections(QtWidgets.QWidget):
         calibrated_axes=calibration_metadata(self.dataset)['calibrated_axes']
         for p,(spacing,position,index) in planes.items():
             axes=_SECTION_AXES[p][:2]
-            region=tuple(self.display_roi[axis] for axis in axes) if self.display_roi and not self.roi_drawing else None
+            roi_plane = tuple(self.display_roi[axis] for axis in axes) if self.display_roi else None
+            region = None if self.roi_drawing else roi_plane
             context=(id(self.dataset),id(self.dataset.data),tuple(self.dataset.shape),tuple(self.dataset.spacing),self.dataset.unit,self.t,p,index,tuple(ids))
             canvas=self.canvases[p]
             canvas.set_measurement_context(context)
@@ -936,6 +960,7 @@ class Sections(QtWidgets.QWidget):
                 else:
                     canvas.set_cursor_position(position)
                     if fit:canvas.fit()
+                canvas.set_roi_reference(roi_plane if self.roi_drawing else None)
             axis=_SECTION_AXES[p][2]
             axis_name='XYZ'[axis]
             title=f'{p} · FLIM模式' if scalar_key is not None else p

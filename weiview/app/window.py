@@ -2297,7 +2297,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.sections.set_roi_drawing(enabled and not self.busy and self.pages.currentWidget() is self.sections)
         self._sync_slice_roi_button(self.sections.roi_drawing)
         if self.sections.roi_drawing:
-            self.statusBar().showMessage('左键拖出矩形，松开后仅显示选区。按 Esc 取消框选。',8000)
+            hint = ('虚线标出当前选区。左键拖出新矩形，按 Esc 取消。' if self.sections.display_roi
+                    else '左键拖出矩形，松开后仅显示选区。按 Esc 取消框选。')
+            self.statusBar().showMessage(hint,8000)
 
     def _sync_slice_roi_button(self, enabled):
         with QtCore.QSignalBlocker(self.slice_roi_button):self.slice_roi_button.setChecked(enabled)
