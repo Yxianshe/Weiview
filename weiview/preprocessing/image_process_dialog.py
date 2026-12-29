@@ -29,29 +29,39 @@ class ImageProcessDialog(ImageProcessWindow):
     def __init__(self, dataset, channel, frame, parameters=None, parent=None):
         super().__init__(parent)
         self.setModal(True)
-        self._shell('图像处理 · 配置', (590, 690))
+        self._shell('图像处理 · 配置', (600, 740))
         options = normalize_parameters({})
         options.update(parameters or {})
-        self.content.addWidget(_metadata(dataset))
-        self.content.addWidget(_label(
-            f'当前通道 C = {channel + 1}；当前时间帧 T = {frame + 1}（从 1 开始）'))
+        scope = QtWidgets.QGroupBox('处理范围')
+        selection = QtWidgets.QGridLayout(scope)
+        selection.setHorizontalSpacing(6)
+        selection.addWidget(_metadata(dataset), 0, 0, 1, 2)
+        self.content.addWidget(scope)
         allocation = math.prod(dataset.shape) * 8
-        self.content.addWidget(_label(
+        allocation_hint = _label(
             f'输出为完整 TCZYX float64：分配 {allocation} 字节（{allocation / 1024**3:.6g} GiB）。'
             '运行时还需保留原图与每体积的滤波缓冲；取消将在滤波调用前后及迭代之间检查，'
-            '不能中断一次正在运行的滤波调用。'))
-
-        form = QtWidgets.QFormLayout()
+            '不能中断一次正在运行的滤波调用。')
+        parameters_group = QtWidgets.QGroupBox('处理参数')
+        self.content.addWidget(parameters_group)
+        form = QtWidgets.QFormLayout(parameters_group)
         form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
         form.setVerticalSpacing(8)
         self.methodCombo = QtWidgets.QComboBox()
+        self.methodCombo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         for method, (title, _, _) in _METHODS.items():
             self.methodCombo.addItem(title, method)
         self.methodCombo.setCurrentIndex(self.methodCombo.findData(options['method']))
         self.methodCombo.setAccessibleName('处理方法')
         form.addRow('处理方法', self.methodCombo)
 
+        self.sigma_row = QtWidgets.QWidget()
+        self.sigma_row.setObjectName('AxisParameters')
+        self.sigma_row.setStyleSheet('#AxisParameters {background: transparent;}')
+        axes = QtWidgets.QGridLayout(self.sigma_row)
+        axes.setContentsMargins(0, 0, 0, 0)
+        axes.setHorizontalSpacing(6)
         self.sigma_fields, self.sigma_labels = [], []
         for axis, value in zip('XYZ', options['sigma_xyz']):
             field = ParameterNumber(value)
@@ -62,33 +72,44 @@ class ImageProcessDialog(ImageProcessWindow):
             label = QtWidgets.QLabel()
             self.sigma_fields.append(field)
             self.sigma_labels.append(label)
-            form.addRow(label, field)
+            column = len(self.sigma_fields) - 1
+            axes.addWidget(label, 0, column)
+            axes.addWidget(field, 1, column)
+            axes.setColumnStretch(column, 1)
         self.sigma_unitsCombo = QtWidgets.QComboBox()
+        self.sigma_unitsCombo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.sigma_unitsCombo.addItem('体素（voxel）', 'voxel')
         self.sigma_unitsCombo.addItem(f'图像单位（{dataset.unit}）', 'physical')
         self.sigma_unitsCombo.setCurrentIndex(self.sigma_unitsCombo.findData(options['sigma_units']))
         self.sigma_unitsCombo.setAccessibleName('XYZ 参数单位')
-        form.addRow('XYZ 参数单位', self.sigma_unitsCombo)
+        self.units_label = QtWidgets.QLabel('参数单位')
+        form.addRow(self.units_label, self.sigma_unitsCombo)
+        form.addRow(self.sigma_row)
         self.iterationsSpin = QtWidgets.QSpinBox()
         self.iterationsSpin.setRange(0, 2147483647)
         self.iterationsSpin.setValue(options['iterations'])
         self.iterationsSpin.setAccessibleName('每体积迭代次数')
         self.iterationsSpin.setToolTip('仅 Richardson–Lucy 使用；0 次保留预处理后的非负观测。')
-        form.addRow('每体积迭代次数', self.iterationsSpin)
+        self.iterations_label = QtWidgets.QLabel('迭代次数')
+        form.addRow(self.iterations_label, self.iterationsSpin)
         self.channelsCombo, self.framesCombo = QtWidgets.QComboBox(), QtWidgets.QComboBox()
-        for combo, key, title in ((self.channelsCombo, 'channels', '处理通道'),
-                                  (self.framesCombo, 'frames', '处理时间帧')):
-            combo.addItem('当前', 'current')
+        for column, combo, key, title, current in (
+                (0, self.channelsCombo, 'channels', '通道', f'C {channel + 1}'),
+                (1, self.framesCombo, 'frames', '时间帧', f'T {frame + 1}')):
+            combo.addItem(f'当前 · {current}', 'current')
             combo.addItem('全部', 'all')
             combo.setCurrentIndex(combo.findData(options[key]))
             combo.setAccessibleName(title)
-            form.addRow(title, combo)
-        self.content.addLayout(form)
+            combo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            selection.addWidget(QtWidgets.QLabel(title), 1, column)
+            selection.addWidget(combo, 2, column)
+            selection.setColumnStretch(column, 1)
         self.use_roiCheck = QtWidgets.QCheckBox('仅处理当前 XYZ ROI')
         self.use_roiCheck.setChecked(options['use_roi'])
-        self.content.addWidget(self.use_roiCheck)
+        selection.addWidget(self.use_roiCheck, 3, 0, 1, 2)
         self.method_description = _label('')
-        self.content.addWidget(self.method_description)
+        form.addRow(self.method_description)
+        self.content.addWidget(allocation_hint)
         self.content.addWidget(_label(
             '图像单位的 XYZ 参数先分别除以 XYZ 间距，换算成体素；voxel 参数直接按各轴使用。'
             'ROI 独立处理，滤波在 ROI 边缘反射；未选通道、时间帧和 ROI 外的原始值精确保留。'
@@ -115,11 +136,15 @@ class ImageProcessDialog(ImageProcessWindow):
         enabled = method != 'normalize'
         unit = self.sigma_unitsCombo.currentText()
         for axis, label, field in zip('XYZ', self.sigma_labels, self.sigma_fields):
-            label.setText(f'{axis} {meaning}（{unit}）')
+            label.setText(f'{axis} {meaning}')
             field.setEnabled(enabled)
             field.setAccessibleName(f'{axis} {meaning}（{unit}）')
         self.sigma_unitsCombo.setEnabled(enabled)
+        for widget in (self.sigma_row, self.units_label, self.sigma_unitsCombo):
+            widget.setVisible(enabled)
         self.iterationsSpin.setEnabled(method == 'deconvolution')
+        self.iterations_label.setVisible(method == 'deconvolution')
+        self.iterationsSpin.setVisible(method == 'deconvolution')
         self.method_description.setText(description)
 
     def parameters(self):
@@ -134,7 +159,10 @@ class ImageProcessDialog(ImageProcessWindow):
         try:
             self.parameters()
         except ValueError as error:
-            self.status.setText('图像处理配置无效：' + str(error))
+            message = str(error)
+            if self.methodCombo.currentData() == 'normalize':
+                message += '。切换到高斯平滑可检查保留的 XYZ 参数。'
+            self.status.setText('图像处理配置无效：' + message)
             self.status.setAccessibleName(self.status.text())
             self.scroll.ensureWidgetVisible(self.status)
             return

@@ -36,6 +36,7 @@ _GRAPHITE = dict(
     selection_border='#527cbc', command_border='#517fbe', hover='#314057', radius=4,
     scrollbar='#536075', workflow_background='#203e63', workflow_text='#e2edff',
     workflow_border='#517fbe', image_border='#343d4d', image_toolbar='#141a24',
+    image_well='#080c13', science_interaction='#91d6ff', control_height=28,
     image_text='#edf2fa', image_hint='#afbbcf', on_accent='#0a192e',
 )
 DEFAULT_THEME = 'graphite'
@@ -132,8 +133,15 @@ QTabWidget::pane {{border:0;background:{TOKENS['shell']};}}
 QTabBar::tab {{background:transparent;color:{TOKENS['muted']};padding:10px 15px;border-bottom:2px solid transparent;}}
 QTabBar::tab:hover {{background:{TOKENS['hover']};}}
 QTabBar::tab:selected {{color:{TOKENS['accent']};border-bottom-color:{TOKENS['accent']};}}
-QGroupBox {{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-radius:{TOKENS['radius']+1}px;margin-top:16px;padding:16px 10px 10px;}}
-QGroupBox::title {{subcontrol-origin:margin;left:10px;padding:0 5px;color:{TOKENS['text']};font-weight:600;}}
+QGroupBox {{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-radius:4px;margin-top:2px;padding:30px 10px 10px;}}
+QGroupBox::title {{subcontrol-origin:margin;subcontrol-position:top left;left:9px;top:7px;padding:0 3px;color:{TOKENS['accent']};font-weight:600;}}
+QToolButton[sectionLink="true"] {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};font-size:9pt;padding:5px 2px;border:1px solid transparent;border-radius:3px;}}
+QToolButton[sectionLink="true"]:hover {{border-color:{TOKENS['accent']};}}
+QDialog QTabBar::tab {{padding:7px 12px;}}
+QDialog QTabBar::tab:selected {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};}}
+QDialog QLabel[heading="true"] {{padding:6px 10px;border-left:3px solid {TOKENS['accent']};}}
+QDialog QTableView,QDialog QListWidget {{border:1px solid {TOKENS['border']};border-radius:4px;}}
+QDialog QSplitter::handle {{background:{TOKENS['border']};}}
 QSlider::groove:horizontal {{height:4px;background:{TOKENS['border']};border-radius:2px;}}
 QSlider::handle:horizontal {{background:{TOKENS['accent']};width:12px;margin:-5px 0;border:2px solid {TOKENS['on_accent']};border-radius:6px;}}
 QSlider::sub-page:horizontal {{background:{TOKENS['accent']};}}
@@ -204,7 +212,17 @@ QToolButton#CommandButton:hover,QToolButton#EditCommandButton:hover {{background
 QToolButton#CommandButton:focus,QToolButton#EditCommandButton:focus {{border-color:{TOKENS['accent']};}}
 QToolButton#CommandButton[navigation="true"] {{font-weight:600;}}
 QToolButton#CommandButton[navigation="true"]:checked {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};border-bottom:2px solid {TOKENS['accent']};}}
-QTabWidget#InspectorTabs QTabBar::tab,QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:6px 12px;margin:2px;border-radius:5px;}}
+QTabWidget#InspectorTabs QTabBar::tab,QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:6px 10px;margin:1px;border-radius:3px;}}
+QTabWidget#DisplayTabs QTabBar::tab {{padding:4px 10px;margin:0;border-radius:0;font-size:9pt;}}
+QTabWidget#DisplayTabs QTabBar::tab:selected {{color:{TOKENS['accent']};background:{TOKENS['shell']};border-bottom:2px solid {TOKENS['accent']};}}
+QFrame#SectionCoordinates {{background:{TOKENS['shell']};border:0;}}
+QFrame#SectionCoordinates QLabel[heading="true"] {{padding:2px;border:0;color:{TOKENS['muted']};}}
+QFrame#SectionCoordinates QSpinBox {{min-height:23px;}}
+QWidget#ScenePanel QTreeWidget::item {{min-height:23px;padding:1px 4px;}}
+QWidget#ViewTools QToolButton {{border:1px solid transparent;padding:4px;}}
+QWidget#ViewTools QToolButton:hover {{background:{TOKENS['hover']};}}
+QWidget#ViewTools QToolButton:checked {{background:{TOKENS['accent_soft']};border-color:{TOKENS['accent']};color:{TOKENS['accent']};}}
+QPushButton:checked {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};border-color:{TOKENS['selection_border']};}}
 QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:4px 12px;}}
 QTabWidget#InspectorTabs QTabBar::tab:selected {{background:{TOKENS['accent_soft']};font-weight:600;}}
 QWidget#ScenePanel QLabel[heading="true"] {{border-left:3px solid {TOKENS['brand']};font-size:10pt;}}

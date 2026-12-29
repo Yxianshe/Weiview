@@ -45,13 +45,19 @@ class ScalarWorkspace(QtWidgets.QWidget):
         self.mask_button.setEnabled(False)
         self.mask_button.setToolTip('圈出要隐藏的区域。清除当前帧遮罩可在“编辑”菜单操作。')
         self.mask_button.clicked.connect(self.open_region_mask)
+        self.scope = note(f'C {self.channel+1} · T {self.frame+1}')
+        self.scope.setWordWrap(False)
+        self.scope.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.scope.setAlignment(QtCore.Qt.AlignCenter)
+        header.addWidget(self.scope, 1)
         header.addWidget(self.mask_button)
-        self.scope=note(f'C {self.channel+1} · T {self.frame+1}');header.addStretch();header.addWidget(self.scope);layout.addLayout(header)
+        layout.addLayout(header)
         layout.addWidget(d.split.widget(0).takeWidget(),1)
         d.settings_widget.layout().setContentsMargins(0,0,0,0)
         d.status.setMaximumHeight(d.status.fontMetrics().height()*2);layout.addWidget(d.status)
         actions=QtWidgets.QHBoxLayout();layout.addLayout(actions)
-        self.save_button=QtWidgets.QPushButton(icon('save'),'保存…')
+        self.save_button=QtWidgets.QPushButton(icon('save', role='on_accent'),'保存…')
+        self.save_button.setProperty('role', 'primary')
         self.save_button.clicked.connect(self.open_save)
         actions.addWidget(d.live_preview);actions.addWidget(self.save_button,1)
         self.more_button=QtWidgets.QToolButton();self.more_button.setIcon(icon('settings-2'));self.more_button.setText('更多')
@@ -82,6 +88,7 @@ class ScalarWorkspace(QtWidgets.QWidget):
         install_sources(self)
         tabs=d.settings_tabs
         tabs.setObjectName('FlimSettingsTabs');tabs.setMinimumHeight(80)
+        tabs.tabBar().setExpanding(True)
         for index in range(tabs.count()):
             page,title=tabs.widget(index),tabs.tabText(index)
             scroll=QtWidgets.QScrollArea()
@@ -132,11 +139,13 @@ class ScalarWorkspace(QtWidgets.QWidget):
         if info is None:
             self._source_key=None;self.source_info=None
             self.scope.setText('未配对')
+            self.scope.setToolTip('')
             self.sources_panel.show_applied_sources(None,None)
             return
         series=self.controller.data.get('time_series')
         self.scope.setText(f'C {self.channel+1} · T {self.frame+1}'+
                            (f" · {series['names'][self.frame]}" if series else ''))
+        self.scope.setToolTip(self.scope.text())
         key=(tuple(info.items()),id(series) if series else self.frame,self.channel,self.controller.data.get('value_entry_id'))
         if key==self._source_key:
             node=getattr(self.host,'scalar_tree_item',None)

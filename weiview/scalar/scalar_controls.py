@@ -1,11 +1,20 @@
 """Visual display controls for the scalar window; no data processing or IO."""
 import math
+from functools import lru_cache
 import numpy as np
 from matplotlib import colormaps
 from PyQt5 import QtCore,QtGui,QtWidgets
 from weiview.app.theme import TOKENS, theme_events
 from weiview.app.widgets import Histogram
 from weiview.app.color_palettes import SCALAR_PALETTES
+
+
+@lru_cache(maxsize=2 * len(SCALAR_PALETTES))
+def _ramp(key, reverse):
+    """One shared lookup table for the picker and histogram handles."""
+    colors = colormaps[key + ('_r' if reverse else '')](np.linspace(0, 1, 256))
+    rgb = np.rint(colors[:, :3] * 255).astype(np.uint8)
+    return QtGui.QImage(rgb.data, 256, 1, 768, QtGui.QImage.Format_RGB888).copy()
 
 
 class IntensityHistogram(Histogram):
@@ -36,7 +45,7 @@ class _PaletteDelegate(QtWidgets.QStyledItemDelegate):
 class PaletteCombo(QtWidgets.QComboBox):
     """Closed and open states share the exact Matplotlib RGB lookup table."""
     def __init__(self,parent=None):
-        super().__init__(parent);self._reverse=False;self._images={}
+        super().__init__(parent);self._reverse=False
         for key in SCALAR_PALETTES:self.addItem(key.title(),key)
         self.setItemDelegate(_PaletteDelegate(self))
         self.setAccessibleName('伪彩名称与渐变色带')
@@ -51,12 +60,7 @@ class PaletteCombo(QtWidgets.QComboBox):
         self._reverse=bool(reverse);self.update();self.view().viewport().update()
 
     def ramp_image(self,key,reverse=None):
-        reverse=self._reverse if reverse is None else reverse
-        cache=(key,reverse)
-        if cache not in self._images:
-            rgb=np.rint(colormaps[key+('_r' if reverse else '')](np.linspace(0,1,256))[:,:3]*255).astype(np.uint8)
-            self._images[cache]=QtGui.QImage(rgb.data,256,1,768,QtGui.QImage.Format_RGB888).copy()
-        return self._images[cache]
+        return _ramp(key, self._reverse if reverse is None else reverse)
 
     def _label_rect(self):
         opt=QtWidgets.QStyleOptionComboBox();self.initStyleOption(opt)
@@ -65,17 +69,17 @@ class PaletteCombo(QtWidgets.QComboBox):
     def _name_width(self):
         return max((self.fontMetrics().horizontalAdvance(self.itemText(i)) for i in range(self.count())),default=0)
 
-    def ramp_rect(self):
-        rect=self._label_rect()
-        rect.setLeft(rect.left()+self._name_width()+10)
-        return rect.adjusted(0,max(0,(rect.height()-12)//2),0,-max(0,(rect.height()-12)//2))
+    def ramp_rect(self, rect=None):
+        rect = self._label_rect() if rect is None else rect
+        return QtCore.QRect(rect.left(), rect.center().y() - 6,
+                            max(1, rect.width() - self._name_width() - 10), 12)
 
     def draw_palette(self,painter,rect,text,key):
         painter.save();painter.setPen(QtGui.QColor(TOKENS['text']))
-        text_width=self._name_width()
-        text_rect=QtCore.QRect(rect);text_rect.setWidth(text_width)
-        painter.drawText(text_rect,QtCore.Qt.AlignVCenter|QtCore.Qt.AlignRight,text)
-        ramp=QtCore.QRectF(rect.left()+text_width+10,rect.center().y()-6,max(1,rect.width()-text_width-10),12)
+        ramp = self.ramp_rect(rect)
+        text_rect = QtCore.QRect(rect)
+        text_rect.setLeft(ramp.right() + 10)
+        painter.drawText(text_rect,QtCore.Qt.AlignVCenter|QtCore.Qt.AlignLeft,text)
         painter.drawImage(ramp,self.ramp_image(key))
         painter.setPen(QtGui.QColor(TOKENS['editor_border']));painter.setBrush(QtCore.Qt.NoBrush)
         painter.drawRect(ramp);painter.restore()
@@ -132,10 +136,7 @@ class RangeBar(QtWidgets.QWidget):
         painter.setPen(QtCore.Qt.NoPen);painter.setBrush(QtGui.QColor(TOKENS['field']));painter.drawRoundedRect(track,4,4)
         selected=QtCore.QRectF(left.x(),track.top(),max(1,right.x()-left.x()),track.height())
         if self._palette:
-            gradient=QtGui.QLinearGradient(selected.topLeft(),selected.topRight())
-            colors=colormaps[self._palette+('_r' if self._reverse else '')](np.linspace(0,1,24))
-            for n,color in enumerate(colors):gradient.setColorAt(n/23,QtGui.QColor.fromRgbF(*color))
-            painter.fillRect(selected,gradient)
+            painter.drawImage(selected, _ramp(self._palette, self._reverse))
         else:painter.fillRect(selected,QtGui.QColor(TOKENS['accent_soft']))
         painter.setPen(QtGui.QPen(QtGui.QColor(TOKENS['editor_border']),1));painter.setBrush(QtCore.Qt.NoBrush);painter.drawRoundedRect(track,4,4)
         for index,point in enumerate((left,right)):
@@ -204,6 +205,7 @@ class ScalarHistogram(RangeBar):
         self.setToolTip('按已应用的强度阈值、Z 范围、区域遮罩与显示 ROI 抽样。拖动色带两端调范围。')
         self.counts = np.zeros(1)
         self.edges = np.array([0., 1.])
+        self.unit = ''
 
     def set_histogram(self, counts, edges):
         self.counts = np.log1p(counts)
@@ -220,8 +222,11 @@ class ScalarHistogram(RangeBar):
         plot = QtCore.QRectF(track.left(), 22, track.width(), 46)
         painter.fillRect(plot, QtGui.QColor(TOKENS['field']))
         painter.setPen(QtGui.QColor(TOKENS['muted']))
-        title = '有效体素 · 抽样' if self.counts.any() else '没有有效体素'
+        title = '有效体素 · log(1 + 频数)' if self.counts.any() else '没有有效体素'
         painter.drawText(QtCore.QRectF(plot.left(), 3, plot.width(), 17), QtCore.Qt.AlignLeft, title)
+        width = max(0, int(plot.width()) - painter.fontMetrics().horizontalAdvance(title) - 8)
+        unit = painter.fontMetrics().elidedText(self.unit, QtCore.Qt.ElideRight, width)
+        painter.drawText(QtCore.QRectF(plot.right() - width, 3, width, 17), QtCore.Qt.AlignRight, unit)
         low, high = self._domain
         x = plot.left() + (self.edges - low) / (high - low) * plot.width()
         scale = plot.height() / max(1., self.counts.max())
@@ -232,3 +237,6 @@ class ScalarHistogram(RangeBar):
             height = count * scale
             painter.fillRect(QtCore.QRectF(left, plot.bottom() - height,
                                          max(1., right - left - 0.5), height), color)
+        painter.setPen(QtGui.QPen(QtGui.QColor(TOKENS['text']), 1, QtCore.Qt.DashLine))
+        for point in self.handle_positions():
+            painter.drawLine(point.x(), int(plot.top()), point.x(), int(plot.bottom()))

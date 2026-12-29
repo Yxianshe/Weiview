@@ -51,6 +51,10 @@ class LibraryDelegate(QtWidgets.QStyledItemDelegate):
             return QtCore.QSize(1, max(ROW_HEIGHT, option.fontMetrics.height() * 2 + 18))
         return view.gridSize()
 
+    @staticmethod
+    def check_rect(cell):
+        return QtCore.QRect(cell.left() + 12, cell.top() + 10, 19, 19)
+
     def paint(self, painter, option, index):
         cell = QtWidgets.QStyleOptionViewItem(option)
         self.initStyleOption(cell, index)
@@ -96,13 +100,15 @@ class LibraryDelegate(QtWidgets.QStyledItemDelegate):
             lines = [lines[0], ' · '.join(lines[1:])]
             text_top = area.top() + (area.height() - height * 2) // 2
         else:
-            if dimensions and len(lines) < 3:
+            if dimensions and len(lines) < (2 if self.recent else 3):
                 lines.append(dimensions.replace(' × ', '×').replace(' · ', ' '))
             if record and len(lines) < 3:
                 lines.append(f"{file_size(record['size'])} · {modified_time(record)[:10]}")
             text_top = area.bottom() + 1 - (len(lines) if self.recent else 3) * height
             preview = QtCore.QRect(area.left(), area.top(), area.width(), text_top - area.top() - 6)
         if not icon.isNull() and preview.isValid():
+            if index.data(STATE) == 'ready':
+                painter.fillRect(preview, QtCore.Qt.black)
             icon.paint(painter, preview, QtCore.Qt.AlignCenter)
         elif preview.isValid() and index.data(STATE) == 'error':
             from weiview.app.widgets import icon as source_icon
@@ -111,6 +117,19 @@ class LibraryDelegate(QtWidgets.QStyledItemDelegate):
                 cell.direction, QtCore.Qt.AlignCenter, QtCore.QSize(30, 30), preview,
             )
             source_icon('box', role='muted').paint(painter, placeholder)
+        if record and self.parent().viewMode() == QtWidgets.QListView.IconMode:
+            from weiview.app.theme import TOKENS
+
+            badge = self.check_rect(cell.rect)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(QtGui.QColor(TOKENS['accent'] if selected else TOKENS['border_high']))
+            painter.setBrush(QtGui.QColor(TOKENS['accent'] if selected else TOKENS['field']))
+            painter.drawRoundedRect(badge.adjusted(1, 1, -1, -1), 3, 3)
+            if selected:
+                painter.setPen(QtGui.QPen(QtGui.QColor(TOKENS['on_accent']), 2))
+                painter.drawPolyline(QtGui.QPolygon([
+                    badge.topLeft() + QtCore.QPoint(x, y) for x, y in ((4, 9), (8, 13), (14, 6))
+                ]))
         for number, line in enumerate(lines):
             label(line, QtCore.QRect(area.left(), text_top, area.width(), height), muted if number else normal)
             text_top += height

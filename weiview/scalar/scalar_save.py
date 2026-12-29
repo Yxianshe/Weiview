@@ -3,36 +3,56 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from weiview.app.save_paths import choose_save_path, save_error
-from weiview.app.widgets import heading
+from weiview.app.widgets import note
 
 
 class FlimSaveDialog(QtWidgets.QDialog):
     def __init__(self, pane):
         super().__init__(pane)
         self.setWindowTitle('保存 FLIM')
+        self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
+        self.setMinimumWidth(370)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(heading('选择保存内容'))
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        title = QtWidgets.QLabel('选择保存内容')
+        title.setProperty('sectionTitle', True)
+        layout.addWidget(title)
         self.options = QtWidgets.QButtonGroup(self)
         self.keys = ('project', 'image', 'volume', 'config')
-        labels = ('完整项目 (.weiview)', '当前画面 (TIFF)', '强度与寿命体数据 (OME-TIFF)', 'FLIM 配置 (.json)')
-        for index, label in enumerate(labels):
+        choices = (
+            ('完整项目', '.weiview', '保存数据、配对、显示设置、场景和动画关键帧。'),
+            ('当前画面', 'TIFF', '保存当前视角的渲染图或切片画面。'),
+            ('强度与寿命体数据', 'OME-TIFF', '分别保存强度与寿命的原始值和空间标定。时间序列保留所有配对帧。'),
+            ('FLIM 配置', '.json', '只保存源文件路径和显示设置。重新打开时需要原始文件。'),
+        )
+        for index, (label, suffix, description) in enumerate(choices):
             option = QtWidgets.QRadioButton(label)
+            option.setToolTip(description)
             self.options.addButton(option, index)
-            layout.addWidget(option)
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(option, 1)
+            extension = note(suffix)
+            extension.setWordWrap(False)
+            row.addWidget(extension)
+            layout.addLayout(row)
             if index >= 2:
                 option.setEnabled(pane.controller.data is not None)
         self.options.button(0).setChecked(True)
-        self.options.button(0).setToolTip('保存当前数据、寿命体、显示设置、场景和关键帧。')
-        self.options.button(3).setToolTip('保存数据来源路径和 FLIM 显示设置。')
-        self.roi_only=QtWidgets.QCheckBox('仅导出当前三维 ROI')
+        self.description = note(choices[0][2])
+        self.description.setMinimumHeight(2 * self.description.fontMetrics().lineSpacing() + 4)
+        self.options.buttonToggled.connect(lambda button, checked: checked and self.description.setText(button.toolTip()))
+        layout.addWidget(self.description)
+        self.roi_only=QtWidgets.QCheckBox('体数据仅导出当前三维 ROI')
         self.roi_only.setEnabled(False)
         self.options.button(2).toggled.connect(self.roi_only.setEnabled)
         layout.addWidget(self.roi_only)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
         buttons.button(buttons.Save).setText('保存')
+        buttons.button(buttons.Save).setProperty('role', 'primary')
         buttons.button(buttons.Save).setDefault(True)
         buttons.button(buttons.Cancel).setText('取消')
         buttons.accepted.connect(self.accept)

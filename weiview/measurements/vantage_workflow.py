@@ -97,7 +97,7 @@ def field_title(key, kinds):
             'displacement_y': '位移 Y',
             'displacement_z': '位移 Z',
         }.get(key, key)
-    return key
+    return {'mean_intensity': '平均强度', 'peak_intensity': '峰值强度', 'quality': '检测质量'}.get(key, key)
 
 
 def available_fields(objects, *, filament_level='filament', level='instances'):

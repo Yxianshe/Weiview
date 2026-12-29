@@ -54,8 +54,8 @@ def install_sources(pane):
             super().__init__()
             self.setObjectName('FlimSources')
             layout = QtWidgets.QVBoxLayout(self)
-            layout.setContentsMargins(0, 0, 0, 12)
-            layout.setSpacing(8)
+            layout.setContentsMargins(0, 0, 0, 8)
+            layout.setSpacing(6)
             self.hint = note('')
             self.hint.setTextFormat(QtCore.Qt.PlainText)
             layout.addWidget(self.hint)
@@ -89,10 +89,18 @@ def install_sources(pane):
             self.add_button.setMenu(self.add_menu)
             self.add_button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
             row.addWidget(self.add_button, 1)
+            self.swap_button = QtWidgets.QPushButton('互换')
+            self.swap_button.setToolTip('互换强度和寿命来源，点击“应用配对”后生效。')
+            self.swap_button.clicked.connect(self.swap_sources)
+            row.addWidget(self.swap_button)
             self.merge = QtWidgets.QPushButton('应用配对')
             self.merge.setProperty('role', 'primary')
             row.addWidget(self.merge, 1)
             self.merge.clicked.connect(self.apply_pair)
+            self.time_button = QtWidgets.QPushButton(icon('folder-open'), '按时间配对两个文件夹…')
+            self.time_button.setToolTip('同名 TIFF 配对到时间轴。保留每份 TIFF 内的 Z 层。')
+            self.time_button.clicked.connect(self.time_action.trigger)
+            layout.addWidget(self.time_button)
             self.pair_label = ElidedHeading('')
             self.pair_label.setProperty('muted', True)
             self.pair_label.setTextFormat(QtCore.Qt.PlainText)
@@ -105,6 +113,13 @@ def install_sources(pane):
             self.intensity.currentIndexChanged.connect(self.update_merge)
             self.value.currentIndexChanged.connect(self.update_merge)
             self.refresh()
+
+        def swap_sources(self):
+            left, right = self.intensity.currentIndex(), self.value.currentIndex()
+            with QtCore.QSignalBlocker(self.intensity), QtCore.QSignalBlocker(self.value):
+                self.intensity.setCurrentIndex(right)
+                self.value.setCurrentIndex(left)
+            self.update_merge()
 
         def refresh(self):
             pair = pane.controller.data or {}
@@ -146,6 +161,8 @@ def install_sources(pane):
             manual = not series or self.value.count()>0
             self.manual_fields.setVisible(manual)
             self.merge.setVisible(manual)
+            self.swap_button.setVisible(manual)
+            self.swap_button.setEnabled(distinct)
             self.merge.setEnabled(distinct and not conflict)
             if series and self.value.count() < 2:
                 text = ''

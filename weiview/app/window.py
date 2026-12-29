@@ -21,7 +21,7 @@ from weiview.scene.external_host import ExternalObjectsMixin
 from weiview.analysis.creation_preview import CreationPreviewMixin, OBJECT_KINDS
 from weiview.scene.scene_management import SceneManagementMixin
 from weiview.surfaces.surface_mesh import is_mesh_result
-from weiview.app.widgets import icon, heading, note, spin, settings_card, Histogram, Sections, Job
+from weiview.app.widgets import icon, heading, note, spin, settings_card, Sections, Job
 
 ROOT = Path(__file__).resolve().parents[2]
 KINDS = [('spots','斑点 · Spots','circle-dot'),('surface','表面 · Surfaces','layers'),
@@ -442,7 +442,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.editor_tabs.addTab(self._analysis_panel(),'创建 / 编辑')
         self.editor_tabs.addTab(self._object_panel(),'对象')
         self.left_split.addWidget(self.editor_tabs)
-        self.left_split.setSizes([380,440])
+        self.left_split.setSizes([340,480])
         self.left_split.setHandleWidth(7)
         self.left_split.setChildrenCollapsible(False)
         ll.addWidget(self.left_split)
@@ -577,36 +577,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         return settings_card(title)
 
     def _display_panel(self):
-        body=QtWidgets.QWidget();layout=QtWidgets.QVBoxLayout(body);layout.setContentsMargins(10,12,10,10)
-        layout.setSpacing(10)
-        layout.addWidget(note('拖动直方图端点或曲线调节显示；双击自动范围。'))
-        channel_card,channel_layout=self._settings_card('通道显示')
-        self.channel_combo=QtWidgets.QComboBox();self.channel_combo.currentIndexChanged.connect(self.channel_selected)
-        self.channel_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon);self.channel_combo.setMinimumContentsLength(10)
-        self.channel_combo.currentTextChanged.connect(self.channel_combo.setToolTip)
-        channel_layout.addWidget(self.channel_combo)
-        self.channel_on=QtWidgets.QCheckBox('显示此通道');self.channel_on.setChecked(True);channel_layout.addWidget(self.channel_on)
-        self.hist=Histogram();channel_layout.addWidget(self.hist)
-        layout.addWidget(channel_card)
-        self.hist.rangeChanged.connect(self.histogram_range_changed)
-        self.hist.autoRangeRequested.connect(self.auto_range)
-        form=QtWidgets.QFormLayout();form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
-        levels_card,levels_layout=self._settings_card('色阶与亮度')
-        self.low=spin(0,-1e12,1e12);self.high=spin(65535,-1e12,1e12)
-        self.gamma=spin(1,0.1,5,2);self.opacity=spin(0.65,0,1,2)
-        self.opacity.setSingleStep(.1);self.opacity.setKeyboardTracking(True)
-        form.setVerticalSpacing(8);form.setHorizontalSpacing(10)
-        for label,w in [('黑场',self.low),('白场',self.high),('Gamma',self.gamma),('不透明度',self.opacity)]:form.addRow(label,w)
-        levels_layout.addLayout(form)
-        row=QtWidgets.QHBoxLayout()
-        auto=QtWidgets.QPushButton('自动范围');auto.clicked.connect(self.auto_range);row.addWidget(auto)
-        self.color_button=QtWidgets.QPushButton('通道颜色');self.color_button.clicked.connect(self.change_color);row.addWidget(self.color_button)
-        levels_layout.addLayout(row)
-        self.auto_range_all_button=QtWidgets.QPushButton('全部通道自动色阶')
-        self.auto_range_all_button.setToolTip('后台调整当前帧的全部通道，含隐藏通道；沿用1%／99.7%有限采样黑白场。\n保留Gamma、颜色及不透明度曲线，不修改原始像素。')
-        self.auto_range_all_button.setEnabled(False)
-        self.auto_range_all_button.clicked.connect(self.auto_range_all)
-        levels_layout.addWidget(self.auto_range_all_button);layout.addWidget(levels_card)
+        from weiview.app.channel_controls import channel_panel
+        self.display_tabs = QtWidgets.QTabWidget()
+        self.display_tabs.setObjectName('DisplayTabs')
+        self.display_tabs.addTab(self._scroll(channel_panel(self)), '直方图')
         render_card,render_layout=self._settings_card('渲染方式')
         from weiview.rendering.render_modes import RENDER_MODES, RENDER_MODE_LABELS
         self.render_combo=QtWidgets.QComboBox()
@@ -650,18 +624,19 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         from weiview.app.widgets import NoWheelEdits
         self._scene_no_wheel=NoWheelEdits(self)
         for widget in (self.render_combo,self.scene_rendering,self.volume_quality,self.scene_light_intensity,self.scene_light_intensity.lineEdit(),self.scene_frame_style,self.scene_background):widget.installEventFilter(self._scene_no_wheel)
-        layout.addWidget(render_card)
+        render_layout.addStretch()
+        self.display_tabs.addTab(self._scroll(render_card), '三维渲染')
         data_card,data_layout=self._settings_card('数据属性')
         cal=QtWidgets.QPushButton('体素尺寸与单位…');cal.clicked.connect(self.calibrate);data_layout.addWidget(cal)
         self.metadata=note('未加载数据');self.metadata.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse);data_layout.addWidget(self.metadata)
         self.coloc_record_button=QtWidgets.QPushButton('查看此通道的共定位统计…');self.coloc_record_button.clicked.connect(self.open_coloc);self.coloc_record_button.hide();data_layout.addWidget(self.coloc_record_button)
-        layout.addWidget(data_card)
-        layout.addStretch()
+        data_layout.addStretch()
+        self.display_tabs.addTab(self._scroll(data_card), '标定与属性')
         for w in (self.low,self.high,self.gamma):w.valueChanged.connect(self.queue_display)
         self.opacity.valueChanged.connect(self._opacity_edited)
         self.opacity.lineEdit().textEdited.connect(self._opacity_edited)
         self.channel_on.toggled.connect(self.queue_display)
-        return self._scroll(body)
+        return self.display_tabs
 
     def _analysis_panel(self):
         panel=QtWidgets.QWidget();layout=QtWidgets.QVBoxLayout(panel);layout.setContentsMargins(0,0,0,0)
@@ -944,14 +919,30 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         return w
 
     def _stats_page(self):
-        from weiview.app.workbench_ui import PageHeader
+        from weiview.measurements.statistics_overview import StatisticsOverview, ObjectTableModel
         w=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(w)
-        l.setContentsMargins(16,14,16,14);l.setSpacing(12)
-        l.addWidget(PageHeader('对象统计','选择场景对象查看结果；双击坐标行可定位图像。','分析结果'))
-        self.stats_summary=note('运行分析后显示对象统计。');l.addWidget(self.stats_summary)
-        tools=QtWidgets.QFrame();tools.setObjectName('PageToolbar');tool_layout=QtWidgets.QVBoxLayout(tools);tool_layout.setContentsMargins(10,10,10,10);tool_layout.setSpacing(8)
-        self.stats_filter=QtWidgets.QLineEdit();self.stats_filter.setPlaceholderText('搜索 ID、标签或数值…');self.stats_filter.setClearButtonEnabled(True);self.stats_filter.textChanged.connect(self.filter_stats);tool_layout.addWidget(self.stats_filter)
+        l.setContentsMargins(10,8,10,8);l.setSpacing(6)
+        split=QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        split.setHandleWidth(6)
+        split.setChildrenCollapsible(False)
+        l.addWidget(split)
+        lower=QtWidgets.QWidget()
+        tools=QtWidgets.QFrame();tools.setObjectName('PageToolbar')
+        tool_layout=QtWidgets.QVBoxLayout(lower);tool_layout.setContentsMargins(0,0,0,0);tool_layout.setSpacing(5)
+        self.stats_summary=note('运行分析后显示对象统计。')
+        self.stats_summary.setTextFormat(QtCore.Qt.PlainText)
+        summary=QtWidgets.QHBoxLayout()
+        tool_layout.addLayout(summary)
+        self.stats_source = QtWidgets.QComboBox()
+        self.stats_source.setAccessibleName('统计来源')
+        self.stats_source.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.stats_source.setMinimumContentsLength(12)
+        self.stats_source.activated.connect(self.change_statistics_source)
+        summary.addWidget(self.stats_source)
+        summary.addWidget(self.stats_summary,1)
         row=QtWidgets.QHBoxLayout()
+        self.stats_filter=QtWidgets.QLineEdit();self.stats_filter.setPlaceholderText('搜索 ID、标签或数值…');self.stats_filter.setClearButtonEnabled(True);self.stats_filter.textChanged.connect(self.filter_stats)
+        summary.addWidget(self.stats_filter,1)
         out=QtWidgets.QPushButton('导出完整表…');out.setIcon(icon('save'));out.setToolTip('CSV / XLS / XLSX / XML');out.clicked.connect(self.export_csv);row.addWidget(out)
         plot=QtWidgets.QPushButton('分布图');plot.setToolTip('按当前筛选结果绘制数值分布');plot.clicked.connect(self.plot_stats);row.addWidget(plot)
         vantage=QtWidgets.QPushButton('Vantage…');vantage.clicked.connect(lambda:self.open_vantage());row.addWidget(vantage)
@@ -960,9 +951,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.stats_export_selection.setEnabled(False)
         self.stats_export_selection.clicked.connect(lambda: self.export_statistics_table(selected=True))
         row.addWidget(self.stats_export_selection);row.addStretch()
-        tool_layout.addLayout(row);l.addWidget(tools)
-        from weiview.measurements.statistics_model import StatisticsModel, StatisticsProxy
-        self.stats_model=StatisticsModel(self);self.stats_proxy=StatisticsProxy(self)
+        row.setContentsMargins(8,4,8,4)
+        tools.setLayout(row)
+        l.insertWidget(0,tools)
+        from weiview.measurements.statistics_model import StatisticsProxy
+        self.stats_model=ObjectTableModel(self);self.stats_proxy=StatisticsProxy(self)
         self.stats_proxy.setSourceModel(self.stats_model)
         self.table=QtWidgets.QTableView()
         self.stats_proxy.modelAboutToBeReset.connect(self.statistics_reset_begin)
@@ -976,8 +969,26 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.table.horizontalHeader().setDefaultSectionSize(130)
         self.table.doubleClicked.connect(self.focus_statistic)
         self.table.selectionModel().selectionChanged.connect(self.statistics_selection_changed)
-        l.addWidget(self.table,1)
+        tool_layout.addWidget(self.table,1)
+        self.stats_overview = StatisticsOverview(self)
+        split.addWidget(self.stats_overview)
+        split.addWidget(lower)
+        split.setSizes([450,290])
+        toggle=QtWidgets.QPushButton('图像与图表')
+        toggle.setCheckable(True)
+        toggle.setChecked(True)
+        toggle.toggled.connect(self.stats_overview.setVisible)
+        row.addWidget(toggle)
         return w
+
+    def change_statistics_source(self, index):
+        key = self.stats_source.itemData(index)
+        obj = next((obj for obj in self.objects if obj['id'] == key), None)
+        if obj is not None:
+            item = self._scene_item_for_key(('object', key))
+            if item is not None:
+                self.tree.setCurrentItem(item)
+            self.set_statistics(self.scene_rows(obj), obj['name'], source_object=obj)
 
     def _build_status(self):
         self.statusBar().showMessage('Ctrl+Shift+P  搜索工具与快捷键')
@@ -1557,6 +1568,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self._histogram_binding=self._histogram_key(c)
         else:self.hist.color=QtGui.QColor.fromRgbF(*s['color'])
         self.hist.set_range(s['low'],s['high'],s.get('gamma',1))
+        self.hist.refresh_curves()
+        self.sync_gamma_slider()
         if reset_thresholds:
             self.threshold.setValue(s['low']+0.28*(s['high']-s['low']))
             b=max(0,self.channel_b.currentIndex())
@@ -1580,6 +1593,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         c=self._display_channel
         if self.dataset is not None and c is not None and 0<=c<len(self.channels):
             with QtCore.QSignalBlocker(self.opacity):self.opacity.setValue(effective_opacity(self.channels[c],self._opacity_mode))
+            self.sync_opacity_slider()
             from weiview.rendering.volume_transfer import profile_for
             self.opacity.setToolTip('当前通道、当前体渲染模式的曲线最大不透明度。' if profile_for(self.channels[c],self._opacity_mode) else '当前通道的基础不透明度；原始像素保持不变。')
         self._opacity_dirty=False
@@ -1734,6 +1748,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if self.dataset is None:return
         for field,value in ((self.low,low),(self.high,high),(self.gamma,gamma)):
             field.blockSignals(True);field.setValue(value);field.blockSignals(False)
+        self.sync_gamma_slider()
         self.queue_display()
 
     def apply_display(self):
@@ -1760,6 +1775,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.sections.states=self.channels
         if self.pages.currentWidget() is self.sections:self.sections.refresh(force=False)
         self.refresh_channel_tree(c)
+        self.hist.refresh_curves()
         for dialog in (self.threshold_dialog,self.spot_dialog):
             if dialog:dialog.refresh()
         self.arena_session.queue()
@@ -1863,6 +1879,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.set_workspace_active('surpass')
         if mode=='3d':self.pages.setCurrentWidget(self.view);self.view.request_render()
         else:self.pages.setCurrentWidget(self.sections);self.sections.set_mode(mode=='section')
+        for plane, button in self.plane_tools.items():
+            button.setCheckable(mode == 'slice')
+            button.setChecked(mode == 'slice' and self.sections.slice_plane == plane)
 
     def orient_workspace(self, plane):
         """切片页切换实际截面，三维页只改变相机方向。"""
@@ -1885,6 +1904,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if self.pages.currentWidget() not in (self.view,self.sections):self.return_to_workspace()
         else:self.set_workspace_active('surpass')
         self.editor_tabs.setCurrentIndex(0)
+        self.display_tabs.setCurrentIndex(0)
         self.channel_combo.setFocus(QtCore.Qt.ShortcutFocusReason)
 
     def show_image_properties(self):
@@ -2009,7 +2029,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
 
     def set_workspace_active(self,name):
         self._workspace_buttons[name].setChecked(True)
-        hidden=name in ('arena','home');canvas=name=='surpass'
+        hidden=name in ('arena','home','stats');canvas=name=='surpass'
         if not canvas:
             self.stop_time_playback()
             self.time_slider.cancel_pending(self.current_frame)
@@ -2186,6 +2206,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if refresh_selection:self.view.selection.refresh_visibility()
         c=max(0,self.channel_combo.currentIndex())
         counts,edges=histogram(self.dataset.volume(t,c));self.hist.set_counts(counts,self.channels[c]['color'],edges)
+        self.hist.refresh_curves()
         self._histogram_binding=self._histogram_key(c)
         self.refresh_navigation()
         if self.animation_export is None:
@@ -3537,6 +3558,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
 
     def _refresh_statistics_actions(self):
         self.stats_export_selection.setEnabled(self.table.selectionModel().hasSelection())
+        if hasattr(self, 'stats_overview'):
+            self.stats_overview.sync_selection()
 
     def statistics_selection_changed(self,*_):
         self._refresh_statistics_actions()
@@ -3718,16 +3741,21 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             data=item.data(0,QtCore.Qt.UserRole) if item else None
             if not data or data[0] not in ('source', 'sources'):
                 self._inspected_object_uid = None
-            if data and data[0]=='channel':self.channel_combo.setCurrentIndex(data[1]);self.editor_tabs.setCurrentIndex(0)
+            if data and data[0]=='channel':
+                self.channel_combo.setCurrentIndex(data[1])
+                self.editor_tabs.setCurrentIndex(0)
+                self.display_tabs.setCurrentIndex(0)
             elif data and data[0]=='scalar' and self.scalar_workspace:
                 self.editor_tabs.setCurrentWidget(self.scalar_workspace)
                 self.lifetime_dialog.settings_tabs.setCurrentIndex(1)
-            elif data and data[0]=='scene':
+            elif data and data[0] in ('scene', 'light'):
                 self.editor_tabs.setCurrentIndex(0)
-                control={'light':self.scene_light_intensity,'frame':self.scene_frame_style,'volume':self.render_combo}.get(data[1])
-                if control is not None:self.editor_tabs.widget(0).ensureWidgetVisible(control)
-            elif data and data[0]=='light':
-                self.editor_tabs.setCurrentIndex(0);self.editor_tabs.widget(0).ensureWidgetVisible(self.scene_light_settings_button)
+                control = self.scene_light_settings_button if data[0]=='light' else {
+                    'light':self.scene_light_intensity, 'frame':self.scene_frame_style,
+                    'volume':self.render_combo}.get(data[1])
+                if control is not None:
+                    self.display_tabs.setCurrentIndex(1)
+                    self.display_tabs.currentWidget().ensureWidgetVisible(control)
             elif self.editor_tabs.currentIndex() == 2:
                 self.editor_tabs.setCurrentIndex(0)
         self.update_scene_selection_scope();self.update_scene_selection_controls()
@@ -4077,12 +4105,23 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         obj=source_object or self.selected_object()
         bound=bool(obj and (source_object is not None or rows is obj['result'].get('rows')))
         self._statistics_object_id=obj['id'] if bound else None
+        with QtCore.QSignalBlocker(self.stats_source):
+            self.stats_source.clear()
+            if not bound:
+                self.stats_source.addItem(title, None)
+            for source in self.objects:
+                self.stats_source.addItem(source['name'], source['id'])
+            if bound:
+                self.stats_source.setCurrentIndex(self.stats_source.findData(obj['id']))
         index=self.view.selection.index_for(obj['id']) if bound else None
         self._statistics_level=self.view.selection.level(obj['kind']) if index is not None else None
         self._statistics_id_to_row={int(row['id']):i for i,row in enumerate(rows) if 'id' in row} if bound else {}
         prior=self._selection_sync;self._selection_sync=True
         try:self.stats_model.set_rows(rows)
         finally:self._selection_sync=prior
+        for col, key in enumerate(self.stats_model.columns):
+            width = 76 if key in ('id','x','y','z','frame') else 110
+            self.table.setColumnWidth(col, width)
         if show:self.pages.setCurrentWidget(self.stats)
         self.filter_stats()
 
@@ -4095,13 +4134,12 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         try:self.stats_proxy.set_query(self.stats_filter.text())
         finally:self._selection_sync=prior
         self.sync_statistics_selection()
-        self.stats_summary.setText(f'{getattr(self,"stats_title","对象统计")} · {self.stats_proxy.rowCount()} / {self.stats_model.rowCount()} 行 · 双击坐标行定位切片')
+        self.stats_summary.setText(f'{self.stats_proxy.rowCount()} / {self.stats_model.rowCount()} 行 · 双击坐标行定位切片')
 
     def export_filtered_csv(self):
         self.export_statistics_table(filtered=True)
 
-    def focus_statistic(self,index):
-        row=self.stats_model.row_record(self.stats_proxy.mapToSource(index).row())
+    def statistic_location(self,row):
         if row is None or self.dataset is None or not all(k in row for k in ('x','y','z')):return
         location=row
         graph_index=self.view.selection.index_for(self._statistics_object_id) if self._statistics_object_id is not None else None
@@ -4109,12 +4147,27 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             members=set(graph_index.members('track',(row['id'],))['node_ids'])
             location=min((r for r in graph_index.rows('observation') if r['id'] in members),
                          key=lambda r:(r['frame'],r['id']),default=row)
-        position=[location[k]/step for k,step in zip(('x','y','z'),self.dataset.spacing)]
+        source = next((o for o in self.objects if o['id'] == self._statistics_object_id), None)
+        base = source['frame'] if source and source['frame'] >= 0 else self.current_frame
+        try:
+            position = [float(location[k])/step for k,step in zip(('x','y','z'),self.dataset.spacing)]
+            frame = float(location.get('frame', base))
+        except (TypeError, ValueError):
+            return
+        if not frame.is_integer() or not 0 <= frame < self.dataset.n_frames:
+            return
+        if all(-.5 <= v < n-.5 for v,n in zip(position,self.dataset.shape[-3:][::-1])):
+            return position, int(frame)
+
+    def focus_statistic(self,index):
+        row=self.stats_model.row_record(self.stats_proxy.mapToSource(index).row())
+        location = self.statistic_location(row)
+        if location is None:return
+        position, frame = location
         roi=self.sections.display_roi
         if roi and any(not lo-.5<=value<=hi+.5 for value,(lo,hi) in zip(position,roi)):
             self.statusBar().showMessage('对象坐标在当前 ROI 外。扩大或清除 ROI 后可定位。',10000)
             return
-        frame=location.get('frame',self.current_frame)
         if 0<=frame<self.dataset.n_frames:self.time_slider.setValue(frame)
         if self._statistics_object_id is not None and 'id' in row:
             self.view.selection.set_selection({self._statistics_object_id:(int(row['id']),)},emit=True)
@@ -5883,7 +5936,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                     image = QtGui.QImage(width, height, QtGui.QImage.Format_RGB888)
                     from weiview.app.theme import TOKENS
                     image.fill(QtGui.QColor(TOKENS['window']))
-                    pix = self.sections.grab().scaled(width, height, QtCore.Qt.KeepAspectRatio,
+                    pix = self.sections.grab_for_export().scaled(width, height, QtCore.Qt.KeepAspectRatio,
                                                        QtCore.Qt.SmoothTransformation)
                     pix.setDevicePixelRatio(1)
                     section_size = pix.width(), pix.height()

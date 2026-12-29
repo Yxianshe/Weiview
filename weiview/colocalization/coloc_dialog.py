@@ -68,7 +68,7 @@ class ColocDialog(QtWidgets.QDialog):
         outer.addWidget(note('计算使用三维原始体素；切片中的白色为阈上交集预览。此流程不进行通道配准，也不证明分子相互作用。'))
         split=QtWidgets.QSplitter();split.setChildrenCollapsible(False);outer.addWidget(split,1)
         self.controls=QtWidgets.QWidget();left=QtWidgets.QVBoxLayout(self.controls);left.setContentsMargins(2,0,8,4);left.setSpacing(10)
-        self.scroll=QtWidgets.QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setMinimumWidth(285);self.scroll.setMaximumWidth(405);self.scroll.setWidget(self.controls);split.addWidget(self.scroll)
+        self.scroll=QtWidgets.QScrollArea();self.scroll.setWidgetResizable(True);self.scroll.setMinimumWidth(285);self.scroll.setMaximumWidth(405);self.scroll.setWidget(self.controls)
         names=self.dataset.channel_names or [f'Channel {i+1}' for i in range(self.dataset.n_channels)]
         channels=[(f'{i+1} · {name}',i) for i,name in enumerate(names)]
         form=group('01 · 通道与时间',left);self.channel_a=combo(channels);self.channel_b=combo(channels)
@@ -107,13 +107,29 @@ class ColocDialog(QtWidgets.QDialog):
         form.addRow(note('块宽应按成像分辨率设置，只影响置换检验。经验上尾 p 与“随机 r 更小的比例”分别报告，不混用名称。自动估计不适用时保留原输入。'))
         files=QtWidgets.QHBoxLayout();self.save_parameters_button=QtWidgets.QPushButton('保存参数…');self.load_parameters_button=QtWidgets.QPushButton('载入参数…')
         files.addWidget(self.save_parameters_button);files.addWidget(self.load_parameters_button);left.addLayout(files);left.addStretch()
+        from weiview.app.workbench_ui import section_navigation
+        section_navigation(split, self.scroll, ('通道与时间', '选区与掩膜', '阈值与检验'))
         right_widget=QtWidgets.QWidget();right=QtWidgets.QVBoxLayout(right_widget);right.setContentsMargins(6,0,0,0)
         self.preview_scroll=QtWidgets.QScrollArea();self.preview_scroll.setWidgetResizable(True)
         self.preview_scroll.setFrameShape(QtWidgets.QFrame.NoFrame);self.preview_scroll.setWidget(right_widget);split.addWidget(self.preview_scroll)
         nav=QtWidgets.QHBoxLayout();self.plane=combo([(p,p) for p in AXES]);self.index=integer(self.dataset.shape[-3]//2,0,self.dataset.shape[-3]-1)
         nav.addWidget(self.plane);nav.addWidget(self.index);self.fit_button=QtWidgets.QPushButton('适应');nav.addWidget(self.fit_button);nav.addStretch();right.addLayout(nav)
-        self.views=QtWidgets.QTabWidget();self.canvas=SliceCanvas('XY');self.scatter=ColocScatter();self.views.addTab(self.canvas,'切片预览');self.views.addTab(self.scatter,'强度密度');right.addWidget(self.views,1)
-        self.views.setTabToolTip(0,'白色为当前阈值的三维体素交集切片；自动阈值计算后更新。');self.views.setTabToolTip(1,'左拖A、Shift左拖B；修改后需要重新计算统计。')
+        self.views = QtWidgets.QTabWidget()
+        comparison = QtWidgets.QWidget()
+        compare_layout = QtWidgets.QVBoxLayout(comparison)
+        compare_layout.setContentsMargins(0, 5, 0, 0)
+        self.comparison = QtWidgets.QSplitter()
+        self.comparison.setChildrenCollapsible(False)
+        self.canvas = SliceCanvas('XY')
+        self.scatter = ColocScatter()
+        self.comparison.addWidget(self.canvas)
+        self.comparison.addWidget(self.scatter)
+        self.comparison.setSizes([400, 420])
+        compare_layout.addWidget(self.comparison, 1)
+        compare_layout.addWidget(note('白色为阈上交集。计算后可在密度图拖动 A 阈值，按住 Shift 拖动 B。修改后需重新计算统计。'))
+        self.views.addTab(comparison, '切片与强度密度')
+        right.addWidget(self.views, 1)
+        self.preview_scroll.viewport().installEventFilter(self)
         statistics=QtWidgets.QWidget();statistics_layout=QtWidgets.QVBoxLayout(statistics);statistics_layout.setContentsMargins(0,4,0,0)
         self.result_info=note('设置参数后计算；只有检查后的新结果才能创建通道。');self.result_info.setMaximumHeight(64);statistics_layout.addWidget(self.result_info)
         self.model=ColocTable(self);self.proxy=StatisticsProxy(self);self.proxy.setSourceModel(self.model);self.table=QtWidgets.QTableView();self.table.setModel(self.proxy);self.table.setSortingEnabled(True)
@@ -139,8 +155,13 @@ class ColocDialog(QtWidgets.QDialog):
         self.save_parameters_button.clicked.connect(self.save_parameters);self.load_parameters_button.clicked.connect(self.load_parameters)
         for button in self.findChildren(QtWidgets.QPushButton):button.setAutoDefault(False)
         if record:
-            self.restore_parameters(record['parameters']);self.show_rows(record['frames']);self.views.setCurrentIndex(2);self.message('已保存统计；重新计算后可更新密度图或创建新通道。')
+            self.restore_parameters(record['parameters']);self.show_rows(record['frames']);self.views.setCurrentWidget(statistics);self.message('已保存统计；重新计算后可更新密度图或创建新通道。')
         self.loading=False;self.update_fields();self.refresh_preview();self.set_task_enabled(True);fit_dialog_size(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Resize and obj is self.preview_scroll.viewport():
+            self.comparison.setOrientation(QtCore.Qt.Horizontal if event.size().width() >= 650 else QtCore.Qt.Vertical)
+        return super().eventFilter(obj, event)
 
     def message(self,text):self.status.setText(text);self.status.setToolTip(text)
     def source_valid(self):return not self.closed and self.host.image_processing_current(self.source_binding)

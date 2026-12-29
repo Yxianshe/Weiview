@@ -505,6 +505,7 @@ class SliceCanvas(QtWidgets.QGraphicsView):
         self._roi_outline = None
         self._roi_reference = None
         self.pixel_spacing = (1,1)
+        self.scale_unit = ''
         self.measuring = False
         self.first_point = None
         self.measure_items = []
@@ -548,6 +549,33 @@ class SliceCanvas(QtWidgets.QGraphicsView):
             self.fit()
         elif self.auto_fit:
             self.setSceneRect(self.pixmap.sceneBoundingRect())
+
+    def live_scale_bar(self):
+        if not self.scale_unit or self.pixmap is None:
+            return None
+        from weiview.app.snapshot import _snapshot_scale_bar_layout
+        viewport = self.viewport()
+        rect = (0, 0, viewport.width(), viewport.height())
+        px = abs(self.transform().m11())
+        if px <= 0 or not np.isfinite(px):
+            return None
+        layout = _snapshot_scale_bar_layout([(rect, 1/px, 'slice', self.plane)], self.scale_unit, 0)
+        return layout[0][0] if layout else None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        bar = self.live_scale_bar()
+        if bar:
+            painter = QtGui.QPainter(self.viewport())
+            x, y = bar['start_px']
+            label = bar['label']
+            metrics = painter.fontMetrics()
+            width = max(metrics.horizontalAdvance(label), bar['length_px'])
+            painter.fillRect(x-5, y-metrics.height()-9, width+10, metrics.height()+14, QtGui.QColor(0,0,0,150))
+            painter.setPen(QtGui.QPen(QtGui.QColor('white'), 2))
+            painter.drawText(x, y-6, label)
+            painter.drawLine(x, y, *bar['end_px'])
+            painter.end()
 
     def set_cursor_position(self,position):
         if self.pixmap is None:return
@@ -798,10 +826,27 @@ class Sections(QtWidgets.QWidget):
         self.grid.setSpacing(3)
         self.panels,self.canvases,self.sliders,self.labels = {},{},{},{}
         self.reset_buttons={}
+        self.layer_numbers = {}
+        self.coordinates = QtWidgets.QFrame()
+        self.coordinates.setObjectName('SectionCoordinates')
+        form = QtWidgets.QFormLayout(self.coordinates)
+        form.setFormAlignment(QtCore.Qt.AlignCenter)
+        form.setVerticalSpacing(5)
+        form.addRow(heading('截面位置 · 体素'))
+        self.axis_fields = {}
+        for axis, name in enumerate('XYZ'):
+            field = QtWidgets.QSpinBox()
+            field.setAccessibleName(name + ' 轴体素位置，从 1 开始')
+            field.setKeyboardTracking(False)
+            field.valueChanged.connect(lambda value, p=('YZ','XZ','XY')[axis]: self.set_index(p, value - 1))
+            self.axis_fields[name] = field
+            form.addRow(name, field)
+        self.coordinates.hide()
         for i,plane in enumerate(('XY','XZ','YZ')):
             panel=QtWidgets.QWidget()
             layout=QtWidgets.QVBoxLayout(panel)
             layout.setContentsMargins(0,0,0,0)
+            layout.setSpacing(1)
             label=heading(plane,elide=True)
             canvas=SliceCanvas(plane)
             header=QtWidgets.QWidget();row=QtWidgets.QHBoxLayout(header);row.setContentsMargins(0,0,3,0);row.setSpacing(3)
@@ -812,7 +857,14 @@ class Sections(QtWidgets.QWidget):
             row.addWidget(label,1);row.addWidget(reset)
             slider=QtWidgets.QSlider(QtCore.Qt.Horizontal)
             slider.setToolTip('拖动或使用方向键切换切片')
-            layout.addWidget(header);layout.addWidget(canvas,1);layout.addWidget(slider)
+            footer=QtWidgets.QHBoxLayout()
+            footer.setContentsMargins(8,3,8,3)
+            number=QtWidgets.QLabel()
+            number.setProperty('small',True)
+            self.layer_numbers[plane]=number
+            footer.addWidget(slider,1)
+            footer.addWidget(number)
+            layout.addWidget(header);layout.addWidget(canvas,1);layout.addLayout(footer)
             self.grid.addWidget(panel,0,i)
             self.panels[plane],self.canvases[plane],self.sliders[plane],self.labels[plane]=panel,canvas,slider,label
             self.reset_buttons[plane]=reset
@@ -938,12 +990,15 @@ class Sections(QtWidgets.QWidget):
         scalar_key=self.scalar_provider.slice_key() if self.scalar_provider is not None else None
         from weiview.data_io.data import calibration_metadata
         calibrated_axes=calibration_metadata(self.dataset)['calibrated_axes']
+        from weiview.measurements.calibration_core import can_convert_units
+        calibrated = can_convert_units(self.dataset.unit, 'm') or self.dataset.unit == 'pm'
         for p,(spacing,position,index) in planes.items():
             axes=_SECTION_AXES[p][:2]
             roi_plane = tuple(self.display_roi[axis] for axis in axes) if self.display_roi else None
             region = None if self.roi_drawing else roi_plane
             context=(id(self.dataset),id(self.dataset.data),tuple(self.dataset.shape),tuple(self.dataset.spacing),self.dataset.unit,self.t,p,index,tuple(ids))
             canvas=self.canvases[p]
+            canvas.scale_unit = self.dataset.unit if calibrated and p[0] in calibrated_axes else ''
             canvas.set_measurement_context(context)
             canvas.measurement_binding=dict(dataset=self.dataset,data=self.dataset.data,shape=tuple(self.dataset.shape),spacing=tuple(self.dataset.spacing),unit=self.dataset.unit,frame=self.t,plane=p,slice_index=index,channels=list(ids))
             key=(context,display,region,scalar_key)
@@ -971,8 +1026,26 @@ class Sections(QtWidgets.QWidget):
                 tooltip+=f'\n物理位置：{physical:g} {self.dataset.unit}'
             else:position_text=f'{axis_name} 第 {index+1} 层'
             self.labels[p].setText(f'{title} · {position_text}')
+            self.layer_numbers[p].setText(f'{index + 1} / {self.dataset.shape[-1-axis]}')
+            field = self.axis_fields[axis_name]
+            low, high = self._axis_limits()[axis]
+            with QtCore.QSignalBlocker(field):
+                field.setRange(low+1, high+1)
+                field.setValue(index+1)
             self.labels[p].setToolTip(tooltip)
         self._refresh_measurements()
+
+    def grab_for_export(self):
+        # Snapshot rendering adds its own scale at output resolution.
+        saved = [canvas.scale_unit for canvas in self.canvases.values()]
+        try:
+            for canvas in self.canvases.values():
+                canvas.scale_unit = ''
+            return self.grab()
+        finally:
+            for canvas, unit in zip(self.canvases.values(), saved):
+                canvas.scale_unit = unit
+                canvas.viewport().update()
 
     def visible_planes(self):
         return ('XY','XZ','YZ') if self.section_mode else (self.slice_plane,)
@@ -1010,6 +1083,8 @@ class Sections(QtWidgets.QWidget):
         self._layout_key=key
         self.layout_mode=mode
         for panel in self.panels.values():self.grid.removeWidget(panel)
+        self.grid.removeWidget(self.coordinates)
+        self.coordinates.setVisible(mode=='wide')
         for i in range(3):self.grid.setColumnStretch(i,0)
         for i in range(2):self.grid.setRowStretch(i,0)
         if mode=='compact':
@@ -1018,8 +1093,14 @@ class Sections(QtWidgets.QWidget):
         elif mode=='single':
             self.grid.addWidget(self.panels[self.slice_plane],0,0);self.grid.setColumnStretch(0,1);self.grid.setRowStretch(0,1)
         else:
-            for i,plane in enumerate(('XY','XZ','YZ')):self.grid.addWidget(self.panels[plane],0,i);self.grid.setColumnStretch(i,1)
-            self.grid.setRowStretch(0,1)
+            self.grid.addWidget(self.panels['XY'],0,0)
+            self.grid.addWidget(self.panels['YZ'],0,1)
+            self.grid.addWidget(self.panels['XZ'],1,0)
+            self.grid.addWidget(self.coordinates,1,1)
+            self.grid.setColumnStretch(0, 3)
+            self.grid.setColumnStretch(1, 1)
+            self.grid.setRowStretch(0, 3)
+            self.grid.setRowStretch(1, 1)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)

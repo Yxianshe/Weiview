@@ -29,16 +29,36 @@ class SnapshotDialog(QtWidgets.QDialog):
         self._loading=False;self._transparency_available=True;self._clipboard=False
         self._preview_renderer = None
         self.setWindowTitle('快照导出 · Snapshot')
-        self.resize(500,620);self.setMinimumSize(360,260)
-        from weiview.app.widgets import heading, note as hint, NoWheelEdits
+        self.resize(520,760);self.setMinimumSize(360,260)
+        from weiview.app.widgets import note as hint, NoWheelEdits
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(heading('快照导出'))
+        header = QtWidgets.QFrame()
+        header.setObjectName('DialogHeader')
+        title = QtWidgets.QLabel('快照导出')
+        title.setProperty('dialogTitle', True)
+        QtWidgets.QHBoxLayout(header).addWidget(title)
+        layout.addWidget(header)
         body=QtWidgets.QWidget();body_layout=QtWidgets.QVBoxLayout(body)
-        form = QtWidgets.QFormLayout();self.form=form
+        output = QtWidgets.QGroupBox('尺寸与格式')
+        body_layout.addWidget(output)
+        form = QtWidgets.QFormLayout(output)
+        self.form = form
         form.setRowWrapPolicy(form.WrapLongRows);form.setVerticalSpacing(8)
         self.size_mode=QtWidgets.QComboBox()
         self.size_mode.addItem('当前窗口像素','window');self.size_mode.addItem('自定义像素','fixed')
-        form.addRow('输出尺寸',self.size_mode)
+        mode = QtWidgets.QHBoxLayout()
+        mode.setSpacing(6)
+        mode.addWidget(self.size_mode, 1)
+        self.presets = QtWidgets.QPushButton('常用尺寸…')
+        self.presets.setToolTip('选择常用像素尺寸后，仍可单独修改宽、高。')
+        menu = QtWidgets.QMenu(self.presets)
+        for size in ((1280, 720), (1920, 1080), (3840, 2160), (2048, 2048)):
+            action = menu.addAction(f'{size[0]} × {size[1]} px')
+            action.triggered.connect(lambda _, dimensions=size: self._set_size(dimensions))
+        self.presets.setMenu(menu)
+        self.presets.setStyleSheet('QPushButton::menu-indicator {width: 0px; height: 0px;}')
+        mode.addWidget(self.presets)
+        form.addRow('输出尺寸', mode)
         self.width_px = QtWidgets.QSpinBox()
         self.height_px = QtWidgets.QSpinBox()
         for field, value in ((self.width_px, width), (self.height_px, height)):
@@ -63,29 +83,47 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.directory.setPlaceholderText('选择绝对文件夹路径')
         directory_row=QtWidgets.QWidget();row=QtWidgets.QHBoxLayout(directory_row);row.setContentsMargins(0,0,0,0)
         row.addWidget(self.directory,1);self.browse=QtWidgets.QPushButton('浏览…');row.addWidget(self.browse)
-        form.addRow('宽度', self.width_px)
-        form.addRow('高度', self.height_px)
-        form.addRow('打印分辨率 · DPI', self.dpi)
+        dimensions = QtWidgets.QHBoxLayout()
+        dimensions.setSpacing(6)
+        for title, field in (('宽度', self.width_px), ('高度', self.height_px)):
+            field.setAccessibleName(title)
+            if dimensions.count():
+                dimensions.addWidget(QtWidgets.QLabel('×'))
+            dimensions.addWidget(field, 1)
+        form.addRow('宽 × 高', dimensions)
+        self.dpi.setSuffix(' DPI')
+        self.dpi.setToolTip('仅记录打印分辨率，不改变图像的像素尺寸。')
+        form.addRow('打印分辨率', self.dpi)
         self.format=QtWidgets.QComboBox()
         for title,key in (('TIFF · TIF','tiff'),('PNG','png'),('JPEG','jpeg')):self.format.addItem(title,key)
         form.addRow('图像格式',self.format)
+        self.pixel_info = hint('')
+        form.addRow(self.pixel_info)
+        scene = QtWidgets.QGroupBox('画面与比例尺')
+        body_layout.addWidget(scene)
+        form = QtWidgets.QFormLayout(scene)
+        form.setRowWrapPolicy(form.WrapLongRows)
+        form.addRow(self.transparent)
         form.addRow(self.scale_bar)
         form.addRow(self.scale_label,self.scale_length)
         self.scale_summary = hint('')
         self.scale_summary.setTextFormat(QtCore.Qt.PlainText)
         form.addRow(self.scale_summary)
-        form.addRow(self.transparent)
-        form.addRow(self.auto_open);form.addRow(self.remember_directory);form.addRow('文件夹',directory_row)
-        body_layout.addLayout(form)
-        note = hint('宽高以输出像素为准，可按用途修改。\n'
-                    'DPI 仅记录打印分辨率；JPEG 将透明区域合成到白底。')
-        note.setWordWrap(True)
-        body_layout.addWidget(note)
-        self.context_hint=hint('');self.context_hint.setWordWrap(True);body_layout.addWidget(self.context_hint)
-        self.pixel_info=hint('');body_layout.addWidget(self.pixel_info)
+        self.context_hint = hint('')
+        self.context_hint.setWordWrap(True)
+        form.addRow(self.context_hint)
+        self.destination = QtWidgets.QGroupBox('保存位置')
+        destination_layout = QtWidgets.QVBoxLayout(self.destination)
+        destination_layout.addWidget(self.remember_directory)
+        self.directory_row = directory_row
+        destination_layout.addWidget(directory_row)
+        destination_layout.addWidget(self.auto_open)
+        body_layout.addWidget(self.destination)
         self.error_label=hint('');self.error_label.setWordWrap(True);self.error_label.setTextFormat(QtCore.Qt.PlainText)
-        body_layout.addWidget(self.error_label);body_layout.addStretch()
+        body_layout.addStretch()
         scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(body);layout.addWidget(scroll,1)
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
         self.buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('导出')
@@ -101,9 +139,12 @@ class SnapshotDialog(QtWidgets.QDialog):
             field.installEventFilter(self.wheel_guard)
             if isinstance(field,QtWidgets.QAbstractSpinBox):field.lineEdit().installEventFilter(self.wheel_guard)
         for field in (self.width_px,self.height_px,self.dpi):field.valueChanged.connect(self._dimensions_changed)
+        self.format.currentIndexChanged.connect(self._update_status)
         self.transparent.toggled.connect(self._update_status)
         self.scale_bar.toggled.connect(self.scale_length.setEnabled)
         self.scale_bar.toggled.connect(self._update_scale_preview)
+        self.scale_bar.toggled.connect(self.scale_label.setVisible)
+        self.scale_bar.toggled.connect(self.scale_length.setVisible)
         self.scale_length.textChanged.connect(self._update_scale_preview)
         self.remember_directory.toggled.connect(self._update_status)
         self.size_mode.currentIndexChanged.connect(self._mode_changed)
@@ -127,23 +168,29 @@ class SnapshotDialog(QtWidgets.QDialog):
             settings = self.settings()
             captured = self._preview_renderer(settings, self.requested_scale_bar())
             if captured is None:
-                self.error_label.setText('视图已改变，请重新打开快照导出。')
+                self._show_error('视图已改变，请重新打开快照导出。')
                 return
             pixels, _ = captured
             size = settings['width'], settings['height']
             jpeg = not self._clipboard and self.format.currentData() == 'jpeg'
             image = snapshot_preview_image(pixels, jpeg=jpeg)
         except (OSError, RuntimeError, ValueError) as error:
-            self.error_label.setText(str(error))
+            self._show_error(str(error))
             return
-        self.error_label.clear()
+        self._show_error('')
         show_snapshot_preview(self, image, size)
+
+    def _show_error(self, message):
+        self.error_label.setText(message)
+        self.error_label.setVisible(bool(message))
 
     def set_scale_bar_context(self, unit, hint, regions_for_size=None):
         self._scale_unit = unit
         self._scale_regions = regions_for_size
         self.scale_bar.setEnabled(bool(unit));self.scale_bar.setChecked(bool(unit))
         self.scale_length.setEnabled(bool(unit))
+        self.scale_label.setVisible(bool(unit))
+        self.scale_length.setVisible(bool(unit))
         self.scale_label.setText(f'比例尺长度 ({unit})' if unit else '比例尺长度')
         self.scale_bar.setToolTip(hint)
         self.scale_hint=hint
@@ -206,6 +253,13 @@ class SnapshotDialog(QtWidgets.QDialog):
             dpi=self.dpi.value(),transparent=self.transparent.isChecked(),auto_open=self.auto_open.isChecked(),
             remember_directory=self.remember_directory.isChecked(),directory=self.directory.text()))
 
+    def _set_size(self, dimensions):
+        self._fixed_size = dimensions
+        if self.size_mode.currentData() == 'fixed':
+            self._mode_changed()
+        else:
+            self.size_mode.setCurrentIndex(self.size_mode.findData('fixed'))
+
     def _mode_changed(self,*_):
         from weiview.app.snapshot_preferences import resolve_size
         fixed=self.size_mode.currentData()=='fixed'
@@ -220,15 +274,23 @@ class SnapshotDialog(QtWidgets.QDialog):
 
     def _update_status(self,*_):
         active=self.remember_directory.isChecked() and not self._clipboard
+        self.destination.setVisible(not self._clipboard)
+        self.directory_row.setVisible(active)
         self.directory.setEnabled(active);self.browse.setEnabled(active)
         alpha=self.transparent.isChecked() and self._transparency_available
         mib=self.width_px.value()*self.height_px.value()*(4 if alpha else 3)/1024**2
-        self.pixel_info.setText(f'原始像素缓冲约 {mib:,.1f} MiB；不包含渲染开销和压缩文件。')
+        print_width = 25.4 * self.width_px.value() / self.dpi.value()
+        print_height = 25.4 * self.height_px.value() / self.dpi.value()
+        self.pixel_info.setText(f'打印 {print_width:.1f} × {print_height:.1f} mm · 像素缓冲约 {mib:,.1f} MiB')
+        self.pixel_info.setToolTip('DPI 不改变像素尺寸。缓冲大小不包含渲染开销和压缩文件。')
         notes=[]
+        if alpha and not self._clipboard and self.format.currentData() == 'jpeg':
+            notes.append('JPEG 将透明区域合成到白底。')
         if not self._transparency_available:notes.append('切片面板快照包含界面背景，不使用透明设置。')
         if self._clipboard:notes.append('剪贴板不使用文件夹和系统查看器。')
         if getattr(self,'scale_hint',''):notes.append(self.scale_hint)
         self.context_hint.setText('\n'.join(notes))
+        self.context_hint.setVisible(bool(notes))
         self._update_scale_preview()
 
     def set_transparency_available(self,available):
@@ -245,7 +307,7 @@ class SnapshotDialog(QtWidgets.QDialog):
 
     def accept(self):
         try:self.preferences();self.requested_scale_bar()
-        except ValueError as exc:self.error_label.setText(str(exc));return
+        except ValueError as exc:self._show_error(str(exc));return
         self._update_scale_preview()
         if self.buttons.button(QtWidgets.QDialogButtonBox.Ok).isEnabled():
             super().accept()

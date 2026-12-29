@@ -54,7 +54,7 @@ class TrackEditor(QtWidgets.QDialog):
         outer=QtWidgets.QVBoxLayout(self);outer.addWidget(heading('Tracks · 检查观察点 → 修正连接 → 应用场景'))
         outer.addWidget(note(f'{obj["name"] if obj else "新建手工追踪"} · 通道 {self.channel+1} · {self.dataset.unit}。T 从1起显示；ID稳定，数组行号不代表ID。分裂是待核对的候选关系。'))
         split=QtWidgets.QSplitter();outer.addWidget(split,1);scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(260)
-        self.controls=QtWidgets.QWidget();left=QtWidgets.QVBoxLayout(self.controls);left.setContentsMargins(2,0,8,4);left.setSpacing(8);scroll.setWidget(self.controls);split.addWidget(scroll)
+        self.controls=QtWidgets.QWidget();left=QtWidgets.QVBoxLayout(self.controls);left.setContentsMargins(2,0,8,4);left.setSpacing(8);scroll.setWidget(self.controls)
         form=group('01 · 观察点与位置修正',left);self.current=QtWidgets.QLineEdit();self.current.setPlaceholderText('观察点 ID');form.addRow('当前点 ID',self.current)
         choose=QtWidgets.QPushButton('定位此 ID');choose.clicked.connect(self.select_current);form.addRow(choose)
         self.current.returnPressed.connect(self.select_current)
@@ -88,6 +88,8 @@ class TrackEditor(QtWidgets.QDialog):
         self.show_merges=QtWidgets.QCheckBox('显示汇合连接');self.show_merges.setChecked(True);form.addRow(self.show_merges)
         for text,fn in (('导出轨迹图 / CSV…',self.export_dialog),('导入轨迹图…',self.import_dialog)):
             button=QtWidgets.QPushButton(text);button.clicked.connect(fn);form.addRow(button)
+        from weiview.app.workbench_ui import section_navigation
+        section_navigation(split, scroll, ('观察点', '连接与分裂', '筛选', '显示与文件'))
         left.addStretch();right_widget=QtWidgets.QWidget();right=QtWidgets.QVBoxLayout(right_widget);right.setContentsMargins(6,0,0,0)
         self.content_scroll=QtWidgets.QScrollArea();self.content_scroll.setWidgetResizable(True);self.content_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.content_scroll.setMinimumWidth(0);self.content_scroll.setWidget(right_widget);split.addWidget(self.content_scroll)

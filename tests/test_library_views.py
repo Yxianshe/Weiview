@@ -39,6 +39,69 @@ def wait_until(predicate):
     assert predicate()
 
 
+def test_sort_tiles_and_select_visible_in_source_order(browser, tmp_path):
+    for n, name in enumerate(('a.npy', 'b.npy', 'c.npy'), 1):
+        np.save(tmp_path / name, np.ones((n, 8, 9), dtype=np.uint16))
+    browser.add_folder(tmp_path)
+    wait_until(lambda: browser.file_list.count() == 3)
+    view = browser.file_list
+    paths = browser.all_paths()
+    view.setCurrentRow(0)
+    browser.sort_combo.setCurrentIndex(browser.sort_combo.findData('size'))
+    assert view.item(0).text() == 'c.npy'
+    assert browser.selected_paths() == paths[:1]
+    width = view.gridSize().width()
+    browser.tile_scale.setValue(4)
+    assert view.gridSize().width() > width
+    view.doItemsLayout()
+    check = view.visualItemRect(view.item(0)).topLeft() + QtCore.QPoint(20, 19)
+    QtTest.QTest.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=check)
+    assert browser.selected_paths() == paths[::2]
+    browser.search_edit.setText('b.npy')
+    browser.select_all.click()
+    assert browser.selected_paths() == [paths[1]]
+    browser.search_edit.clear()
+    browser.select_all.click()
+    assert browser.selected_paths() == paths
+    browser.select_all.click()
+    assert not browser.selected_paths()
+
+
+def test_landing_two_rows_resize_and_gallery(browser, tmp_path):
+    from weiview.app.welcome_page import WelcomePage
+
+    action = QtWidgets.QAction(browser)
+    triggered = []
+    action.triggered.connect(lambda: triggered.append(True))
+    page = WelcomePage(on_open=action.trigger, on_folder=action.trigger, on_project=action.trigger,
+                       on_sample=action.trigger, on_help=action.trigger, gallery=action,
+                       shortcuts=action, library=action)
+    try:
+        page.bind_recents(browser)
+        page.resize(1300, 820)
+        page.show()
+        assert page.recent_panel.isHidden()
+        for n in range(10):
+            path = tmp_path / f'{n}.npy'
+            np.save(path, np.ones((3, 8, 9), dtype=np.uint16))
+            browser.remember_opened(path, {'shape': [1, 1, 3, 8, 9]}, rgb=np.zeros((8, 9, 3), np.uint8))
+        browser.search_edit.setText('missing')
+        view = page.recents
+        wait_until(lambda: view.isVisible() and view.viewport().width() == 1080)
+        assert view.model().index(0, 0).data(DIMENSIONS) == '9 × 8 × 3'
+        assert view.isRowHidden(8) and not view.isRowHidden(7)
+        assert view.viewport().rect().contains(view.visualRect(view.model().index(7, 0)))
+        assert view.visualRect(view.model().index(3, 0)).top() == 0
+        assert page.open_button.height() >= 80
+        QtTest.QTest.mouseClick(page.gallery_button, QtCore.Qt.LeftButton)
+        assert triggered == [True]
+        page.resize(540, 680)
+        wait_until(lambda: view.isRowHidden(4))
+        assert page.open_button.geometry().bottom() < page.project_button.geometry().top()
+    finally:
+        page.close()
+
+
 def test_switch_library_view_keeps_selection_filter_and_open_order(browser, tmp_path):
     data = np.arange(60, dtype=np.uint16).reshape(3, 4, 5)
     for name in ('a.npy', 'b.npy', 'c.npy'):

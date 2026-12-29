@@ -162,7 +162,7 @@ class AnimationDialog(QtWidgets.QDialog):
         self.closed=False;self.finished.connect(lambda *_:setattr(self,'closed',True))
         self.preview_session=None;self.finished.connect(lambda *_:self.stop_preview())
         self._preview_restored=False;self._delete_undo=None;self._restore_failure_binding=None
-        self.setWindowTitle('三维动画 · 关键帧与导出');self.resize(660,640);self.setMinimumSize(540,440)
+        self.setWindowTitle('三维动画 · 关键帧与导出');self.resize(820,780);self.setMinimumSize(540,440)
         layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(10,10,10,10);layout.setSpacing(6)
         self.guidance = note('')
         self.guidance.setToolTip('记录相机、数据时间 T、通道、对象外观与三维文字。位置百分比决定关键帧间隔，显示变化不修改原始像素。')
@@ -170,7 +170,7 @@ class AnimationDialog(QtWidgets.QDialog):
         self.table=QtWidgets.QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['位置 %','数据 T','显示记录'])
         self.table.setAccessibleName('动画关键帧');self.table.setToolTip('选中行后可删除或按 Delete；数值框中的 Delete 只编辑数值。预览中删除会先停止并恢复场景。')
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection);self.table.setMinimumHeight(90);self.table.setMaximumHeight(200)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection);self.table.setMinimumHeight(90);self.table.setMaximumHeight(160)
         self.table.setAlternatingRowColors(True);self.table.setShowGrid(False)
         header=self.table.horizontalHeader()
         for column in (0,1):header.setSectionResizeMode(column,QtWidgets.QHeaderView.ResizeToContents)
@@ -194,12 +194,19 @@ class AnimationDialog(QtWidgets.QDialog):
             if i==3:self.clear_button=button
         body_layout.addWidget(self.sync_group);self.sync_group.hide()
         self.sync_toggle.toggled.connect(self.sync_group.setVisible)
-        self.motion_group=QtWidgets.QGroupBox('运动与播放');body_layout.addWidget(self.motion_group)
+        self.options_layout = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.LeftToRight)
+        body_layout.addLayout(self.options_layout)
+        self.motion_group = QtWidgets.QGroupBox('运动与播放')
+        self.options_layout.addWidget(self.motion_group, 1)
         form=QtWidgets.QFormLayout(self.motion_group);form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows);form.setVerticalSpacing(6)
         self.mode=QtWidgets.QComboBox();self.mode.addItem('关键帧插值','keyframes');self.mode.addItem('围绕焦点旋转','rotate')
         self.mode.setCurrentIndex(0 if len(host.keyframes)>=2 else 1);form.addRow('方式',self.mode)
         self.axis=QtWidgets.QComboBox();self.axis.addItems(['Z','Y','X']);self.degrees=spin(360,-3600,3600,1)
-        rotation=QtWidgets.QHBoxLayout();rotation.addWidget(self.axis);rotation.addWidget(self.degrees);form.addRow('旋转轴 / 角度',rotation)
+        self.rotation_label = QtWidgets.QLabel('旋转轴 / 角度')
+        rotation = QtWidgets.QHBoxLayout()
+        rotation.addWidget(self.axis)
+        rotation.addWidget(self.degrees)
+        form.addRow(self.rotation_label, rotation)
         self.count=QtWidgets.QSpinBox();self.count.setRange(1,100000);self.count.setValue(60)
         self.fps=QtWidgets.QSpinBox();self.fps.setRange(1,120);self.fps.setValue(24)
         timing=QtWidgets.QHBoxLayout();timing.addWidget(self.count);timing.addWidget(self.fps);form.addRow('帧数 / 帧率',timing)
@@ -212,11 +219,13 @@ class AnimationDialog(QtWidgets.QDialog):
         self.animate_text=QtWidgets.QCheckBox('关键帧包含三维文字显示');self.animate_text.setChecked(True);self.animate_text.setToolTip('字号连续变化，开关、内容模式、显示范围和数量上限在关键帧切换。旧关键帧沿用开始状态；文字内容、所选实例及图层级保持原功能管理。');form.addRow(self.animate_text)
         interpolation=note('显示插值规则')
         interpolation.setToolTip('黑白场、Gamma、基色、不透明度及材质数值按线性／可选平滑起止过渡。对象 ID／统计／分类配色保持。光照、着色方式、实体／线框、显隐和投影在关键帧处切换，T 取最近整数。旧关键帧缺失项沿用开始时的显示。');form.addRow(interpolation)
-        self.output_group=QtWidgets.QGroupBox('输出');body_layout.addWidget(self.output_group)
+        self.interpolation_note = interpolation
+        self.output_group = QtWidgets.QGroupBox('导出设置')
+        self.options_layout.addWidget(self.output_group, 1)
         form=QtWidgets.QFormLayout(self.output_group);form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows);form.setVerticalSpacing(6)
         self.width_px=QtWidgets.QSpinBox();self.height_px=QtWidgets.QSpinBox()
         for field,value in ((self.width_px,960),(self.height_px,720)):field.setRange(1,16384);field.setValue(value)
-        size=QtWidgets.QHBoxLayout();size.addWidget(self.width_px);size.addWidget(self.height_px);form.addRow('像素 · 宽 × 高',size)
+        size=QtWidgets.QHBoxLayout();size.addWidget(self.width_px, 1);size.addWidget(QtWidgets.QLabel('×'));size.addWidget(self.height_px, 1);form.addRow('尺寸 / px',size)
         self.format=QtWidgets.QComboBox()
         for label,suffix in [('GIF 动画','.gif'),('MP4 · H.264','.mp4'),('AVI · MJPEG','.avi'),('TIFF 多页帧序列','.tif'),('PNG 文件序列','.png')]:self.format.addItem(label,suffix)
         form.addRow('输出格式',self.format)
@@ -225,6 +234,8 @@ class AnimationDialog(QtWidgets.QDialog):
         form.addRow(self.high_fidelity_color)
         self.loop=QtWidgets.QCheckBox('GIF 循环播放');self.loop.setChecked(True);form.addRow(self.loop)
         self.transparent=QtWidgets.QCheckBox('透明背景 · PNG / TIFF');form.addRow(self.transparent)
+        self.output_hint = note('')
+        form.addRow(self.output_hint)
         self.format.setToolTip('视频需 FFmpeg 且宽高为偶数；PNG 序列写入“名称_frames”新目录。')
         self.transparent.setToolTip('透明背景仅用于 PNG / TIFF。')
         self.format.currentIndexChanged.connect(self.update_format);self.transparent.toggled.connect(self.update_format)
@@ -245,14 +256,41 @@ class AnimationDialog(QtWidgets.QDialog):
         timeline.addWidget(self.marker_position, 0, 1)
         self.preview_slider=QtWidgets.QSlider(QtCore.Qt.Horizontal);self.preview_slider.setRange(0,self.count.value()-1);self.preview_slider.setAccessibleName('动画预览帧');timeline.addWidget(self.preview_slider, 1, 0)
         self.preview_slider.setToolTip('预览输出动画帧；不同于主窗口的数据时间 T 播放。停止后恢复场景。')
-        self.preview_position=QtWidgets.QLabel('0 / 60');timeline.addWidget(self.preview_position, 1, 1)
-        preview=QtWidgets.QHBoxLayout();footer_layout.addLayout(preview)
+        self.preview_position = QtWidgets.QSpinBox()
+        self.preview_position.setAccessibleName('转到输出帧')
+        self.preview_position.setToolTip('输入帧号后按回车，暂停在对应输出帧。')
+        self.preview_position.setKeyboardTracking(False)
+        self.preview_position.lineEdit().textEdited.connect(self._pause_for_seek)
+        self.update_preview_range()
+        self.preview_position.valueChanged.connect(lambda number: self.seek_preview(number - 1))
+        timeline.addWidget(self.preview_position, 1, 1)
+        preview = QtWidgets.QHBoxLayout()
+        preview.setSpacing(4)
+        footer_layout.addLayout(preview)
         self.preview_play=QtWidgets.QPushButton('播放预览');self.preview_play.setIcon(icon('play'));preview.addWidget(self.preview_play)
         self.preview_stop=QtWidgets.QPushButton('停止并恢复');self.preview_stop.setEnabled(False);preview.addWidget(self.preview_stop)
         self.preview_keep=QtWidgets.QPushButton('保留视角');self.preview_keep.setEnabled(False);preview.addWidget(self.preview_keep)
         self.preview_keep.setToolTip('结束预览并保留当前相机视角，可继续记录关键帧或导出。')
         self.preview_keep.clicked.connect(self.keep_preview_camera)
         self.preview_loop=QtWidgets.QCheckBox('预览循环');preview.addWidget(self.preview_loop)
+        self.frame_buttons = []
+        for title, symbol, target in (
+                ('首帧', None, lambda: 0),
+                ('上一帧', 'arrow-left', lambda: self.preview_slider.value() - 1),
+                ('下一帧', 'arrow-right', lambda: self.preview_slider.value() + 1),
+                ('末帧', None, self.preview_slider.maximum)):
+            button = QtWidgets.QToolButton()
+            if symbol:
+                button.setIcon(icon(symbol))
+            else:
+                button.setText(title)
+            button.setToolTip(title)
+            button.setAccessibleName(title)
+            button.clicked.connect(lambda _, index=target: self.seek_preview(
+                max(0, min(self.preview_slider.maximum(), index()))))
+            self.frame_buttons.append(button)
+        for i, button in enumerate(self.frame_buttons):
+            preview.insertWidget(i if i < 2 else i + 1, button)
         preview.addStretch()
         self.preview_status=note('停止后恢复场景')
         self.preview_status.setTextFormat(QtCore.Qt.PlainText);footer_layout.addWidget(self.preview_status)
@@ -284,7 +322,14 @@ class AnimationDialog(QtWidgets.QDialog):
     def eventFilter(self,obj,event):
         if event.type()==QtCore.QEvent.KeyPress and event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
             field=obj.parentWidget() if isinstance(obj,QtWidgets.QLineEdit) else obj
-            if isinstance(field,QtWidgets.QAbstractSpinBox) and self._idle():field.interpretText()
+            if field is self.preview_position:
+                # 首帧与当前帧的值可能相同，此时也要启动或暂停预览。
+                previous = field.value()
+                field.interpretText()
+                if field.value() == previous:
+                    self.seek_preview(previous - 1)
+            elif isinstance(field, QtWidgets.QAbstractSpinBox) and self._idle():
+                field.interpretText()
             event.accept();return True
         if (event.type()==QtCore.QEvent.KeyPress and event.key()==QtCore.Qt.Key_Delete and
                 obj in (self.table,self.table.viewport()) and
@@ -353,7 +398,7 @@ class AnimationDialog(QtWidgets.QDialog):
         self.output_group.setEnabled(can_delete)
         self.sample_button.setEnabled(can_delete and paused)
         self.options_scroll.setEnabled(can_delete)
-        for control in (self.preview_play,self.preview_slider,self.preview_loop):control.setEnabled(can_delete)
+        for control in (self.preview_play,self.preview_slider,self.preview_position,self.preview_loop,*self.frame_buttons):control.setEnabled(can_delete)
         for button in self.edit_buttons:button.setEnabled(idle)
         for button in self.selection_buttons:button.setEnabled(idle and selected)
         self.delete_button.setEnabled(can_delete and selected)
@@ -473,11 +518,18 @@ class AnimationDialog(QtWidgets.QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        direction = QtWidgets.QBoxLayout.LeftToRight if self.width() >= 740 else QtWidgets.QBoxLayout.TopToBottom
+        self.options_layout.setDirection(direction)
         self._marker_hint()
 
     def update_mode(self,*_):
         self._marker_hint()
         enabled=self.mode.currentData()=='rotate';self.axis.setEnabled(enabled);self.degrees.setEnabled(enabled)
+        for option in (self.axis, self.degrees, self.rotation_label):
+            option.setVisible(enabled)
+        for option in (self.animate_channels, self.animate_objects, self.blend_palettes,
+                       self.animate_text, self.interpolation_note):
+            option.setVisible(not enabled)
         self.animate_channels.setEnabled(not enabled)
         self.animate_objects.setEnabled(not enabled)
         self.blend_palettes.setEnabled(not enabled and self.animate_objects.isChecked())
@@ -485,6 +537,16 @@ class AnimationDialog(QtWidgets.QDialog):
 
     def update_format(self,*_):
         alpha=self.transparent.isChecked();supported=self.format.currentData() in ('.png','.tif','.tiff')
+        hints = {
+            '.mp4': 'H.264 视频需要偶数宽高。可暂停预览，检查编码后的小样。',
+            '.avi': 'MJPEG 视频需要偶数宽高。可暂停预览，检查编码后的小样。',
+            '.gif': 'GIF 使用有限色表。检查伪彩细节时，建议先查看导出小样。',
+            '.png': '每帧保存为一张 PNG，按顺序写入新的 _frames 文件夹。',
+            '.tif': '按播放顺序将所有帧保存至一个多页 TIFF 文件。',
+        }
+        self.output_hint.setText(hints[self.format.currentData()])
+        self.loop.setVisible(self.format.currentData() == '.gif')
+        self.transparent.setVisible(supported or alpha)
         self.transparent.setEnabled(supported or alpha)
         self.high_fidelity_color.setVisible(self.format.currentData() == '.mp4')
         for i in range(self.format.count()):
@@ -513,14 +575,23 @@ class AnimationDialog(QtWidgets.QDialog):
         elif state=='playing':self.preview_status.setText('拖动画布可暂停并调整视角。')
         self.preview_play.setIcon(icon('pause' if state=='playing' else 'play'))
 
+    def _pause_for_seek(self):
+        # 手动输入期间，播放时钟不能覆盖尚未提交的帧号。
+        if self.preview_session is not None:
+            self.preview_session.pause()
+
     def _preview_position(self,index,count):
         block=QtCore.QSignalBlocker(self.preview_slider);self.preview_slider.setValue(index);del block
-        self.preview_position.setText(f'{index+1} / {count}')
+        with QtCore.QSignalBlocker(self.preview_position):
+            self.preview_position.setValue(index + 1)
 
     def update_preview_range(self,*_):
         if self.preview_session is not None:return
         block=QtCore.QSignalBlocker(self.preview_slider);self.preview_slider.setRange(0,self.count.value()-1);self.preview_slider.setValue(0);del block
-        self.preview_position.setText('0 / '+str(self.count.value()))
+        with QtCore.QSignalBlocker(self.preview_position):
+            self.preview_position.setRange(1, self.count.value())
+            self.preview_position.setSuffix(f' / {self.count.value()}')
+            self.preview_position.setValue(1)
 
     def _preview_finished(self,session,restored):
         if self.preview_session is session:

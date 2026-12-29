@@ -60,7 +60,7 @@ class PipelineDialog(QtWidgets.QDialog):
         self.log.textChanged.connect(self._update_log_visibility)
         self.status=note('先加入当前分析参数或载入参数文件。基础细胞与骨架不包含交互编辑和人工种子。')
         layout.addWidget(self.status)
-        footer=QtWidgets.QHBoxLayout();self.run_button=QtWidgets.QPushButton('运行流程');self.run_button.setProperty('primary',True)
+        footer=QtWidgets.QHBoxLayout();self.run_button=QtWidgets.QPushButton('运行流程');self.run_button.setProperty('role','run')
         self.run_button.clicked.connect(self.start_run);footer.addWidget(self.run_button)
         self.cancel_button=QtWidgets.QPushButton('取消运行');self.cancel_button.setEnabled(False);self.cancel_button.clicked.connect(self.cancel_run)
         footer.addWidget(self.cancel_button);footer.addStretch()
@@ -103,24 +103,26 @@ class PipelineDialog(QtWidgets.QDialog):
         self.favorites.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon);row.addWidget(self.favorites,1)
         self._button(row,'载入收藏',self.load_favorite);self._button(row,'收藏此流程',self.save_favorite)
         self._button(row,'移除收藏',self.remove_favorite);root.addLayout(row)
-        row=QtWidgets.QHBoxLayout();self._button(row,'加入当前分析参数',self.add_current);self._button(row,'加入预处理',self.add_process)
-        self._button(row,'载入参数文件…',self.add_preset_file);row.addStretch();root.addLayout(row)
-        row=QtWidgets.QHBoxLayout()
-        self.add_xyz_button=self._button(row,'加入 XYZ 图像处理',self.add_image_process)
-        self.reuse_image_process_button=self._button(row,'复用最近图像处理',lambda:self.add_image_process(use_current=True))
-        row.addStretch();root.addLayout(row)
-        row=QtWidgets.QHBoxLayout()
-        self.add_flatfield_button=self._button(row,'加入平场校正…',self.add_flatfield)
-        self.reuse_flatfield_button=self._button(row,'复用最近平场校正',lambda:self.add_flatfield(use_current=True))
-        row.addStretch();root.addLayout(row)
-        row=QtWidgets.QHBoxLayout()
-        self.add_psf_button=self._button(row,'加入实测 PSF…',self.add_measured_psf)
-        self.reuse_psf_button=self._button(row,'复用最近实测 PSF',lambda:self.add_measured_psf(use_current=True))
-        row.addStretch();root.addLayout(row)
-        row=QtWidgets.QHBoxLayout()
-        self.add_cell_button=self._button(row,'加入细胞组合配方…',self.add_cell_recipe)
-        self.reuse_cell_button=self._button(row,'复用所选细胞组合',lambda:self.add_cell_recipe(use_current=True))
-        row.addStretch();root.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self._button(row, '加入当前分析参数', self.add_current)
+        add = QtWidgets.QPushButton('添加步骤')
+        reuse = QtWidgets.QPushButton('复用参数')
+        add.setProperty('role', 'primary')
+        for button in (add, reuse):
+            button.setMenu(QtWidgets.QMenu(button))
+            row.addWidget(button)
+        add.menu().addAction('基础预处理…', self.add_process)
+        for title, previous, callback in (
+            ('XYZ 图像处理…', '最近图像处理', self.add_image_process),
+            ('平场校正…', '最近平场校正', self.add_flatfield),
+            ('实测 PSF…', '最近实测 PSF', self.add_measured_psf),
+            ('细胞组合配方…', '所选细胞组合', self.add_cell_recipe),
+        ):
+            add.menu().addAction(title, lambda checked=False, fn=callback: fn())
+            reuse.menu().addAction(previous, lambda checked=False, fn=callback: fn(use_current=True))
+        self._button(row, '载入参数文件…', self.add_preset_file)
+        row.addStretch()
+        root.addLayout(row)
         split=QtWidgets.QSplitter();self.steps=QtWidgets.QListWidget();self.steps.setMinimumWidth(170)
         self.steps.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
         self.steps.currentItemChanged.connect(self.edit_step);self.steps.itemChanged.connect(self.item_changed)
@@ -131,8 +133,6 @@ class PipelineDialog(QtWidgets.QDialog):
         split.setSizes([240,650]);root.addWidget(split,1)
         row=QtWidgets.QHBoxLayout();self._button(row,'上移',lambda:self.move_step(-1));self._button(row,'下移',lambda:self.move_step(1))
         self._button(row,'移除步骤',self.remove_step);row.addStretch();row.addWidget(note('勾选执行 · 拖动排序'));root.addLayout(row)
-        # The growing command rows must not impose their minimum height on
-        # every tab or on the dialog's fixed Run/Cancel/Close footer.
         self.editor_scroll=self._scroll_page(body,'流程与参数');self.editor_page=self.editor_scroll
 
     def _build_run(self):

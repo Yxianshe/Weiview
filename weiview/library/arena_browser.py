@@ -27,9 +27,9 @@ def thumbnail(path, **kwargs):
 
 _PATH = QtCore.Qt.UserRole
 _CACHE_LIMIT = 96
-_GRID = QtCore.QSize(184, 180)
+_GRID = QtCore.QSize(206, 198)
 _COMPACT_GRID = QtCore.QSize(164, 132)
-_RECENT_GRID = QtCore.QSize(168, 116)
+_RECENT_GRID = QtCore.QSize(190, 144)
 _COMPACT_RECENT = QtCore.QSize(150, 86)
 
 
@@ -92,6 +92,7 @@ class ArenaBrowser(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName('ArenaBrowser')
         self._roots = []
+        self._scan_records = []
         self._records = []
         self._source_labels = {}
         self._items = {}
@@ -164,7 +165,7 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.folder_panel.setObjectName('LibraryFolders')
         self.folder_panel.setMinimumWidth(0)
         folders = QtWidgets.QVBoxLayout(self.folder_panel)
-        folders.setContentsMargins(0, 0, 0, 0)
+        folders.setContentsMargins(8, 6, 8, 8)
         folders.setSpacing(5)
         self.folder_heading = QtWidgets.QLabel('文件夹引用')
         self.folder_heading.setProperty('cardTitle', True)
@@ -199,7 +200,24 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setAccessibleName('搜索 Arena 文件')
         search_bar = QtWidgets.QHBoxLayout()
+        self.select_all = QtWidgets.QCheckBox('全选')
+        self.select_all.setToolTip('仅选择当前搜索结果，批量打开仍使用原始文件顺序')
+        search_bar.addWidget(self.select_all)
         search_bar.addWidget(self.search_edit, 1)
+        self.sort_combo = QtWidgets.QComboBox()
+        self.sort_combo.setAccessibleName('文件排序')
+        self.sort_combo.setToolTip('切换浏览顺序，不改变堆栈或批量打开顺序')
+        self.sort_combo.addItem('文件名', '')
+        self.sort_combo.addItem('最近修改', 'mtime_ns')
+        self.sort_combo.addItem('大小降序', 'size')
+        search_bar.addWidget(self.sort_combo)
+        self.tile_scale = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.tile_scale.setRange(0, 4)
+        self.tile_scale.setValue(2)
+        self.tile_scale.setAccessibleName('缩略图大小')
+        self.tile_scale.setToolTip('调节网格缩略图大小')
+        self.tile_scale.setFixedWidth(82)
+        search_bar.addWidget(self.tile_scale)
         self.view_group = QtWidgets.QButtonGroup(self)
         self.grid_button = QtWidgets.QToolButton()
         self.detail_button = QtWidgets.QToolButton()
@@ -296,7 +314,7 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.splitter.setCollapsible(1, False)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([180, 550])
+        self.splitter.setSizes([214, 550])
         layout.addWidget(self.splitter, 1)
 
         actions = QtWidgets.QHBoxLayout()
@@ -321,6 +339,9 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.recursive_check.toggled.connect(self.refresh)
         self.watch_check.toggled.connect(self._set_watch)
         self.search_edit.textChanged.connect(self._filter)
+        self.select_all.clicked.connect(self._select_visible)
+        self.sort_combo.currentIndexChanged.connect(self._sort_files)
+        self.tile_scale.valueChanged.connect(self._resize_tiles)
         self.detail_button.toggled.connect(self._set_detailed)
         self.recent_label.toggled.connect(self._toggle_history)
         self.folder_list.itemSelectionChanged.connect(self._folder_selection_changed)
@@ -337,6 +358,22 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.file_list.verticalScrollBar().valueChanged.connect(self._queue_thumbnails)
         self._summary()
 
+    def _select_visible(self, checked):
+        if checked:
+            self.file_list.selectAll()
+        else:
+            self.file_list.clearSelection()
+
+    def _sort_files(self):
+        self._apply_scan(dict(files=self._scan_records, errors=self._scan_errors))
+
+    def _resize_tiles(self):
+        if self.file_list.viewMode() == QtWidgets.QListView.IconMode:
+            grid = _COMPACT_GRID if self.height() < 490 else _GRID
+            delta = (10 if grid == _COMPACT_GRID else 20) * (self.tile_scale.value() - 2)
+            self.file_list.setGridSize(grid + QtCore.QSize(delta, delta))
+            self._queue_thumbnails()
+
     def _set_detailed(self, detailed):
         """复用同一模型及选区，切换后让当前文件留在视野内。"""
         view = self.file_list
@@ -345,8 +382,11 @@ class ArenaBrowser(QtWidgets.QWidget):
         view.setFlow(view.TopToBottom if detailed else view.LeftToRight)
         view.setWrapping(not detailed)
         view.setMovement(view.Static)
-        grid = _COMPACT_GRID if self.height() < 490 else _GRID
-        view.setGridSize(QtCore.QSize() if detailed else grid)
+        self.tile_scale.setEnabled(not detailed)
+        if detailed:
+            view.setGridSize(QtCore.QSize())
+        else:
+            self._resize_tiles()
         view.doItemsLayout()
         if current is not None and not current.isHidden():
             view.scrollToItem(current)
@@ -424,6 +464,10 @@ class ArenaBrowser(QtWidgets.QWidget):
                       watch=self.watch_check.isChecked())
         if self.detail_button.isChecked():
             config['view'] = 'details'
+        if self.sort_combo.currentIndex():
+            config['sort'] = self.sort_combo.currentData()
+        if self.tile_scale.value() != 2:
+            config['tile_scale'] = self.tile_scale.value()
         if not self.recent_label.isChecked():
             config['history_collapsed'] = True
         return config
@@ -497,18 +541,20 @@ class ArenaBrowser(QtWidgets.QWidget):
                 item = QtWidgets.QListWidgetItem(name)
                 item.setData(_PATH, path)
                 item.setData(_RECORD, entry)
+                shape = entry['display_metadata'].get('shape')
+                if isinstance(shape, list) and len(shape) == 5 and all(type(n) is int for n in shape):
+                    item.setData(DIMENSIONS, image_dimensions('TCZYX', shape))
+                    tip += '\n' + item.data(DIMENSIONS)
                 accessible = Path(path).exists()
                 image = arena_preview_image(entry['preview_png'])
                 if not image.isNull():
                     icon = QtGui.QIcon(QtGui.QPixmap.fromImage(image))
                     item.setIcon(icon)
+                    item.setData(_STATE, 'ready')
                     key = os.path.normcase(path)
                     if key not in versions or entry['updated_ns'] > versions[key]:
                         versions[key] = entry['updated_ns']
-                        shape = entry['display_metadata'].get('shape')
-                        dimensions = '编辑预览'
-                        if isinstance(shape, list) and len(shape) == 5 and all(type(n) is int for n in shape):
-                            dimensions = '编辑 · ' + image_dimensions('TCZYX', shape)
+                        dimensions = '编辑 · ' + item.data(DIMENSIONS) if item.data(DIMENSIONS) else '编辑预览'
                         series = entry['series_key']
                         description = '最后编辑预览' + (f' · 序列 {series}' if series else '')
                         edited[key] = (icon, description, dimensions)
@@ -620,6 +666,10 @@ class ArenaBrowser(QtWidgets.QWidget):
         if self._closed:
             return
         roots = config.get('roots', self._roots)
+        with QtCore.QSignalBlocker(self.sort_combo):
+            self.sort_combo.setCurrentIndex(max(0, self.sort_combo.findData(config.get('sort', ''))))
+        scale = config.get('tile_scale', 2)
+        self.tile_scale.setValue(scale if isinstance(scale, int) and 0 <= scale <= 4 else 2)
         if config.get('view') == 'details':
             self.detail_button.setChecked(True)
         else:
@@ -634,7 +684,7 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.refresh()
 
     def all_paths(self):
-        return [record['path'] for record in self._records]
+        return [record['path'] for record in self._scan_records]
 
     def selected_paths(self):
         selected = {index.data(_PATH) for index in self.file_list.selectionModel().selectedRows()
@@ -716,6 +766,10 @@ class ArenaBrowser(QtWidgets.QWidget):
             return False
 
     def _apply_scan(self, result):
+        self._scan_records = result['files']
+        sort_key = self.sort_combo.currentData()
+        if sort_key:
+            result = dict(result, files=sorted(self._scan_records, key=lambda row: row[sort_key], reverse=True))
         # Watching unchanged directories must not reset the native view or
         # discard its current item. Compare every ordered metadata field, not
         # just paths/signatures: changed metadata still needs reconciliation.
@@ -803,6 +857,8 @@ class ArenaBrowser(QtWidgets.QWidget):
         query = bool(self.search_edit.text().strip())
         self._show_file_state(shown, query)
         selected = self.file_list.selectedItems()
+        self.select_all.setEnabled(bool(shown))
+        self.select_all.setChecked(bool(shown) and len(selected) == shown)
         text = f'{shown} / {count} 个文件 · 已选 {len(selected)}'
         if selected:
             text += ' · ' + file_size(sum(item.data(_RECORD)['size'] for item in selected))
@@ -1060,6 +1116,15 @@ class ArenaBrowser(QtWidgets.QWidget):
                 return True
             if obj is self.file_list.viewport() and event.type() in (QtCore.QEvent.Resize, QtCore.QEvent.Show):
                 self._queue_thumbnails()
+            if (obj is self.file_list.viewport() and self.grid_button.isChecked()
+                    and event.type() in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseButtonDblClick)
+                    and event.button() == QtCore.Qt.LeftButton):
+                item = self.file_list.itemAt(event.pos())
+                if item and LibraryDelegate.check_rect(self.file_list.visualItemRect(item)).contains(event.pos()):
+                    if event.type() == QtCore.QEvent.MouseButtonPress:
+                        self.file_list.setCurrentItem(item, QtCore.QItemSelectionModel.NoUpdate)
+                        item.setSelected(not item.isSelected())
+                    return True
         return super().eventFilter(obj, event)
 
     def showEvent(self, event):
@@ -1069,12 +1134,15 @@ class ArenaBrowser(QtWidgets.QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         compact = event.size().height() < 490
+        self.tile_scale.setVisible(event.size().width() >= 820)
+        for button in (self.grid_button, self.detail_button):
+            button.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly if event.size().width() < 720
+                                      else QtCore.Qt.ToolButtonTextBesideIcon)
         recent_grid = _COMPACT_RECENT if compact else _RECENT_GRID
         if self.recent_list.gridSize() != recent_grid:
             self.recent_list.setGridSize(recent_grid)
             self.recent_list.setFixedHeight(recent_grid.height() + 18)
-            if self.file_list.viewMode() == QtWidgets.QListView.IconMode:
-                self.file_list.setGridSize(_COMPACT_GRID if compact else _GRID)
+            self._resize_tiles()
 
     def hideEvent(self, event):
         self._thumb_timer.stop()

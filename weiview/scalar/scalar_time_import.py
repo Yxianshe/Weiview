@@ -128,11 +128,17 @@ def load_time_pairs(intensity_paths, value_paths, metadata, *, cancel=None, prog
 def choose_time_folders(parent):
     from PyQt5 import QtCore, QtWidgets
     from weiview.app.screen_layout import fit_dialog_size
-    from weiview.app.widgets import note
+    from weiview.app.widgets import icon, note
 
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle('FLIM · 配对时间文件夹')
+    dialog.setWindowTitle('FLIM · 强度与寿命配对')
+    dialog.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
     layout = QtWidgets.QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(10)
+    title = QtWidgets.QLabel('按同名 TIFF 配对到时间轴')
+    title.setProperty('sectionTitle', True)
+    layout.addWidget(title)
     form = QtWidgets.QFormLayout()
     layout.addLayout(form)
     editors = []
@@ -145,7 +151,10 @@ def choose_time_folders(parent):
         field.setAccessibleName(label)
         editors.append(field)
         row.addWidget(field,1)
-        button = QtWidgets.QPushButton('浏览…')
+        button = QtWidgets.QPushButton(icon('folder-open'), '')
+        button.setAccessibleName('选择' + label)
+        button.setToolTip('选择' + label)
+        button.setAutoDefault(False)
         def browse(checked=False, edit=field, title=label):
             path = QtWidgets.QFileDialog.getExistingDirectory(dialog,title,edit.text())
             if path:
@@ -153,12 +162,18 @@ def choose_time_folders(parent):
         button.clicked.connect(browse)
         row.addWidget(button)
         form.addRow(label,container)
-    instructions = '同名 TIFF 对应一个时间点，例如 T0000。可以是单层图像或多层体积。'
+    instructions = '例如 T0000.tif 与 T0000.tiff 对应同一帧。保留文件内的 Z 层，缺少对应帧时跳过。'
     status = note(instructions)
     status.setTextFormat(QtCore.Qt.PlainText)
-    layout.addWidget(status)
+    summary = QtWidgets.QHBoxLayout()
+    summary.addWidget(status, 1)
+    only_missing = QtWidgets.QCheckBox('仅看缺帧')
+    summary.addWidget(only_missing)
+    layout.addLayout(summary)
     rows = QtWidgets.QListWidget()
     rows.setAccessibleName('时间帧配对预览')
+    rows.setUniformItemSizes(True)
+    rows.setAlternatingRowColors(True)
     rows.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
     rows.hide()
     layout.addWidget(rows, 1)
@@ -169,9 +184,20 @@ def choose_time_folders(parent):
 
     selection = None
 
+    def filter_preview(checked):
+        if selection is None:
+            return
+        for index in range(len(selection[0])):
+            rows.item(index).setHidden(checked)
+        rows.scrollToTop()
+
+    only_missing.toggled.connect(filter_preview)
+
     def reset_preview():
         nonlocal selection
         selection = None
+        only_missing.setChecked(False)
+        only_missing.hide()
         status.setText(instructions)
         rows.clear()
         rows.hide()
@@ -198,6 +224,7 @@ def choose_time_folders(parent):
         rows.addItems([f'匹配 · {a.name} + {b.name}' for a, b in zip(intensity, lifetime)])
         rows.addItems([f'缺寿命 · {name}' for name in missing_lifetime])
         rows.addItems([f'缺强度 · {name}' for name in missing_intensity])
+        only_missing.setVisible(bool(matched and skipped))
         rows.setVisible(rows.count() > 0)
         dialog.resize(dialog.width(), max(dialog.height(), 380))
         fit_dialog_size(dialog)

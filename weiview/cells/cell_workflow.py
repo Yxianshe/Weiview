@@ -91,7 +91,7 @@ class CellWorkflow(QtWidgets.QDialog):
         split=QtWidgets.QSplitter();outer.addWidget(split,1)
         scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(270)
         self.settings=QtWidgets.QWidget();left=QtWidgets.QVBoxLayout(self.settings);left.setContentsMargins(2,0,8,5);left.setSpacing(10)
-        scroll.setWidget(self.settings);split.addWidget(scroll)
+        scroll.setWidget(self.settings)
         self.mode=_combo([('仅胞体','body'),('胞体 + 细胞核','body_nuclei'),('胞体 + 囊泡','body_vesicles'),('胞体 + 细胞核 + 囊泡','all')])
         left.addWidget(self.mode)
         body=QtWidgets.QGroupBox('01 · 胞体');form=_form(body);left.addWidget(body)
@@ -123,6 +123,8 @@ class CellWorkflow(QtWidgets.QDialog):
         load.clicked.connect(self.load_parameters);save.clicked.connect(self.save_parameters);files.addWidget(load);files.addWidget(save);left.addLayout(files)
         left.addWidget(note('膜模式依赖边界证据；开放的膜可能与背景连通。核按最大重叠归属，囊泡按中心体素归属；无归属保留为 0，不推测最近细胞。'))
         left.addStretch()
+        from weiview.app.workbench_ui import section_navigation
+        section_navigation(split, scroll, ('胞体', '细胞核', '囊泡', '范围'))
         right=QtWidgets.QWidget();panel=QtWidgets.QVBoxLayout(right);panel.setContentsMargins(8,0,0,0);split.addWidget(right)
         controls=QtWidgets.QHBoxLayout();self.plane=_combo([(p,p) for p in ('XY','XZ','YZ')]);self.index=_integer(0);self.index.setPrefix('层 ')
         self.source_channel=self.channel_field();self.source_channel.setToolTip('预览原始通道；不影响检测参数')

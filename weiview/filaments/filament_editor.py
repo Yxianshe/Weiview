@@ -206,7 +206,7 @@ class FilamentEditor(QtWidgets.QDialog):
         split=QtWidgets.QSplitter();outer.addWidget(split,1)
         scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(260)
         self.settings=QtWidgets.QWidget();left=QtWidgets.QVBoxLayout(self.settings);left.setContentsMargins(2,0,8,5);left.setSpacing(9)
-        scroll.setWidget(self.settings);split.addWidget(scroll)
+        scroll.setWidget(self.settings)
         form=group('01 · 原图与自动骨架',left)
         low,high=sample_range(self.volume);params=obj.get('params',{}) if obj else {}
         self.threshold=Number(params.get('threshold',low*.5+high*.5),-NUMBER_MAX)
@@ -288,6 +288,8 @@ class FilamentEditor(QtWidgets.QDialog):
         form.addRow('场景颜色',self.color_by);self.color_by.currentIndexChanged.connect(self.style_changed)
         files=QtWidgets.QHBoxLayout();load=QtWidgets.QPushButton('导入图…');load.clicked.connect(self.import_graph);files.addWidget(load)
         export=QtWidgets.QPushButton('导出图与统计…');export.clicked.connect(self.export_graph);files.addWidget(export);left.addLayout(files);left.addStretch()
+        from weiview.app.workbench_ui import section_navigation
+        section_navigation(split, scroll, ('骨架', '胞体', '端点', '寻路', '编辑', '显示'))
         panel=QtWidgets.QWidget();self.preview_panel=panel;right=QtWidgets.QVBoxLayout(panel);right.setContentsMargins(8,0,0,0);split.addWidget(panel)
         row=QtWidgets.QHBoxLayout();self.plane=combo([(p,p) for p in AXES]);self.index=integer(0)
         self.pick_mode=combo([('选一条边','edge'),('选整个分支','branch'),('设置起点','start'),('设置终点','end'),('胞体中心作起点','soma'),('点选补加胞体','add_soma')])
