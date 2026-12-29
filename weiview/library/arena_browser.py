@@ -7,6 +7,10 @@ import threading
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 from weiview.data_io.data import same_name_source_parents
+from weiview.library.arena_views import (
+    DIMENSIONS, RECORD as _RECORD, STATE as _STATE, ROW_HEIGHT, LibraryDelegate,
+    file_size, image_dimensions, modified_time,
+)
 
 
 def scan_library(roots, **kwargs):
@@ -22,11 +26,11 @@ def thumbnail(path, **kwargs):
 
 
 _PATH = QtCore.Qt.UserRole
-_RECORD = _PATH + 1
-_STATE = _PATH + 2
 _CACHE_LIMIT = 96
-_GRID = QtCore.QSize(156, 142)
-_COMPACT_GRID = QtCore.QSize(138, 80)
+_GRID = QtCore.QSize(184, 180)
+_COMPACT_GRID = QtCore.QSize(164, 132)
+_RECENT_GRID = QtCore.QSize(168, 116)
+_COMPACT_RECENT = QtCore.QSize(150, 86)
 
 
 def _folder_label(path, sources):
@@ -38,46 +42,6 @@ class _FileItem(QtWidgets.QListWidgetItem):
     """Native sorting follows the scanner's exact order, not display text."""
     def __lt__(self, other):
         return self.order < other.order
-
-
-class _GridTile(QtWidgets.QStyledItemDelegate):
-    def sizeHint(self, option, index):
-        return self.parent().gridSize()
-
-    def paint(self, painter, option, index):
-        lines = (index.data(QtCore.Qt.DisplayRole) or '').splitlines()
-        if len(lines) < 2:
-            super().paint(painter, option, index)
-            return
-
-        cell = QtWidgets.QStyleOptionViewItem(option)
-        self.initStyleOption(cell, index)
-        style = cell.widget.style()
-        icon = QtGui.QIcon(cell.icon)
-        cell.icon = QtGui.QIcon()
-        cell.text = ''
-        style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, cell, painter, cell.widget)
-
-        area = cell.rect.adjusted(8, 8, -8, -8)
-        line_height = cell.fontMetrics.height()
-        text_top = area.bottom() + 1 - len(lines) * line_height
-        preview = QtCore.QRect(area.left(), area.top(), area.width(), text_top - area.top() - 4)
-        if not icon.isNull() and preview.isValid():
-            target = QtWidgets.QStyle.alignedRect(cell.direction, QtCore.Qt.AlignCenter,
-                                                cell.decorationSize.boundedTo(preview.size()), preview)
-            icon.paint(painter, target)
-
-        painter.save()
-        painter.setFont(cell.font)
-        selected = bool(cell.state & QtWidgets.QStyle.State_Selected)
-        color_role = QtGui.QPalette.HighlightedText if selected else QtGui.QPalette.Text
-        painter.setPen(cell.palette.color(color_role))
-        for line in lines:
-            label = cell.fontMetrics.elidedText(line, cell.textElideMode, area.width())
-            row = QtCore.QRect(area.left(), text_top, area.width(), line_height)
-            painter.drawText(row, QtCore.Qt.AlignCenter, label)
-            text_top += line_height
-        painter.restore()
 
 
 class _Completion(QtCore.QObject):
@@ -119,6 +83,7 @@ class ArenaBrowser(QtWidgets.QWidget):
     """
     openRequested = QtCore.pyqtSignal(str)
     openBatchRequested = QtCore.pyqtSignal(list)
+    plotRequested = QtCore.pyqtSignal(str)
     recentOpenRequested = QtCore.pyqtSignal(str, object)
     stackRequested = QtCore.pyqtSignal(str)
     filesChanged = QtCore.pyqtSignal(list)
@@ -164,25 +129,32 @@ class ArenaBrowser(QtWidgets.QWidget):
         self._update_actions()
 
     def _build_ui(self):
+        from weiview.app.widgets import icon
+
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
         tools = QtWidgets.QHBoxLayout()
-        self.folders_button = QtWidgets.QPushButton('文件夹')
+        self.folders_button = QtWidgets.QToolButton()
+        self.folders_button.setIcon(icon('folder-open'))
+        self.folders_button.setAccessibleName('文件夹')
         self.folders_button.setCheckable(True)
         self.folders_button.setChecked(True)
         self.folders_button.setToolTip('显示或折叠文件夹引用列表')
-        self.add_button = QtWidgets.QPushButton('添加文件夹')
+        self.add_button = QtWidgets.QPushButton(icon('plus'), '添加文件夹')
         self.add_button.setToolTip('添加目录引用；不会复制、修改或删除源文件')
         self.refresh_button = QtWidgets.QPushButton('刷新')
         self.recursive_check = QtWidgets.QCheckBox('子目录')
         self.recursive_check.setToolTip('递归索引文件夹，不追随链接目录')
-        self.watch_check = QtWidgets.QCheckBox('观察')
+        self.watch_check = QtWidgets.QCheckBox('自动刷新')
         self.watch_check.setToolTip('运行期间定期刷新深层目录；只更新列表，不启动批处理')
         for control in (self.folders_button, self.add_button, self.refresh_button,
                         self.recursive_check, self.watch_check):
             tools.addWidget(control)
         tools.addStretch()
+        self.plot_button = QtWidgets.QPushButton(icon('chart-scatter'), '新建图表')
+        self.plot_button.setToolTip('选择一个已分析的维观工程，在 Vantage 中绘制多维统计图')
+        tools.addWidget(self.plot_button)
         layout.addLayout(tools)
 
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
@@ -194,7 +166,9 @@ class ArenaBrowser(QtWidgets.QWidget):
         folders = QtWidgets.QVBoxLayout(self.folder_panel)
         folders.setContentsMargins(0, 0, 0, 0)
         folders.setSpacing(5)
-        folders.addWidget(QtWidgets.QLabel('文件夹引用'))
+        self.folder_heading = QtWidgets.QLabel('文件夹引用')
+        self.folder_heading.setProperty('cardTitle', True)
+        folders.addWidget(self.folder_heading)
         self.folder_list = QtWidgets.QListWidget()
         self.folder_list.setObjectName('arenaFolders')
         self.folder_list.setMinimumSize(0, 0)
@@ -224,10 +198,30 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.search_edit.setPlaceholderText('搜索名称或相对路径…')
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setAccessibleName('搜索 Arena 文件')
-        body.addWidget(self.search_edit)
-        self.recent_label = QtWidgets.QLabel('最近打开 · 最后编辑预览')
+        search_bar = QtWidgets.QHBoxLayout()
+        search_bar.addWidget(self.search_edit, 1)
+        self.view_group = QtWidgets.QButtonGroup(self)
+        self.grid_button = QtWidgets.QToolButton()
+        self.detail_button = QtWidgets.QToolButton()
+        for button, glyph, title in ((self.grid_button, 'layout-grid', '网格'),
+                                     (self.detail_button, 'table', '列表')):
+            button.setText(title)
+            button.setIcon(icon(glyph))
+            button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            button.setCheckable(True)
+            self.view_group.addButton(button)
+            search_bar.addWidget(button)
+        self.grid_button.setToolTip('网格视图，浏览缩略图和图像尺寸')
+        self.detail_button.setToolTip('详细列表，查看文件大小、修改时间和图像尺寸')
+        self.grid_button.setChecked(True)
+        body.addLayout(search_bar)
+        self.recent_label = QtWidgets.QToolButton()
+        self.recent_label.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.recent_label.setCheckable(True)
+        self.recent_label.setChecked(True)
+        self.recent_label.setArrowType(QtCore.Qt.DownArrow)
+        self.recent_label.setToolTip('展开或收起最近打开的来源和最后编辑预览')
         self.recent_label.hide()
-        body.addWidget(self.recent_label)
         self.recent_list = QtWidgets.QListWidget()
         self.recent_list.setObjectName('arenaRecent')
         self.recent_list.setAccessibleName('最近打开的源图像、序列、文件夹与工程')
@@ -237,15 +231,14 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.recent_list.setWrapping(False)
         self.recent_list.setUniformItemSizes(True)
         self.recent_list.setIconSize(QtCore.QSize(132, 94))
-        self.recent_list.setGridSize(_GRID)
-        self.recent_list.setFixedHeight(_GRID.height() + 22)
+        self.recent_list.setGridSize(_RECENT_GRID)
+        self.recent_list.setFixedHeight(_RECENT_GRID.height() + 18)
         self.recent_list.setMinimumWidth(0)
         self.recent_list.setTextElideMode(QtCore.Qt.ElideMiddle)
         self.recent_list.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.recent_list.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.recent_list.installEventFilter(self)
         self.recent_list.hide()
-        body.addWidget(self.recent_list)
         self.file_list = QtWidgets.QListWidget()
         self.file_list.setObjectName('arenaFiles')
         self.file_list.setMinimumSize(0, 0)
@@ -263,12 +256,12 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.file_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.file_list.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.file_list.setAccessibleName('Arena 数据与工程，多选或双击打开')
-        for view in (self.recent_list, self.file_list):
-            view.setItemDelegate(_GridTile(view))
+        self.recent_list.setItemDelegate(LibraryDelegate(self.recent_list, recent=True))
+        self.file_list.setItemDelegate(LibraryDelegate(self.file_list))
         # Keep multi-selection visible even in inactive/background windows.
         # Palette roles follow the host theme without importing its owner.
         self.file_list.setStyleSheet(
-            'QListWidget::item {margin:3px;padding:4px;border:1px solid palette(mid);border-radius:8px;}'
+            'QListWidget::item {margin:3px;padding:4px;border:1px solid palette(mid);border-radius:4px;}'
             'QListWidget::item:hover {background:palette(alternate-base);}'
             'QListWidget::item:selected {background:palette(highlight);border-color:palette(link);}')
         self.recent_list.setStyleSheet(self.file_list.styleSheet())
@@ -297,6 +290,8 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.file_view.addWidget(empty)
         self.empty_page = empty
         body.addWidget(self.file_view, 1)
+        body.addWidget(self.recent_label, 0, QtCore.Qt.AlignLeft)
+        body.addWidget(self.recent_list)
         self.splitter.addWidget(content)
         self.splitter.setCollapsible(1, False)
         self.splitter.setStretchFactor(0, 0)
@@ -310,16 +305,15 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.open_button.setToolTip('打开当前选中文件；双击或 Enter 同样可打开')
         self.stack_button = QtWidgets.QPushButton('文件夹导入堆栈')
         self.stack_button.setToolTip('从选中的文件夹或图像所在文件夹导入堆栈')
-        actions.addWidget(self.open_button)
-        actions.addWidget(self.stack_button)
-        actions.addStretch()
-        layout.addLayout(actions)
         self.status_label = QtWidgets.QLabel('添加文件夹以浏览数据和工程。')
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(QtCore.Qt.PlainText)
         self.status_label.setMinimumWidth(0)
         self.status_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        layout.addWidget(self.status_label)
+        actions.addWidget(self.status_label, 1)
+        actions.addWidget(self.stack_button)
+        actions.addWidget(self.open_button)
+        layout.addLayout(actions)
         self.add_button.clicked.connect(self._choose_folder)
         self.new_folder_button.clicked.connect(self._new_folder)
         self.remove_button.clicked.connect(self._remove_folders)
@@ -327,6 +321,8 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.recursive_check.toggled.connect(self.refresh)
         self.watch_check.toggled.connect(self._set_watch)
         self.search_edit.textChanged.connect(self._filter)
+        self.detail_button.toggled.connect(self._set_detailed)
+        self.recent_label.toggled.connect(self._toggle_history)
         self.folder_list.itemSelectionChanged.connect(self._folder_selection_changed)
         self.folder_list.itemClicked.connect(self._folder_selection_changed)
         self.file_list.itemSelectionChanged.connect(self._selection_changed)
@@ -334,11 +330,33 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.recent_list.itemSelectionChanged.connect(self._recent_selection_changed)
         self.recent_list.itemDoubleClicked.connect(self._open_recent)
         self.open_button.clicked.connect(self._open_selected)
+        self.plot_button.clicked.connect(self._request_plot)
         self.stack_button.clicked.connect(self._request_stack)
         self.folders_button.toggled.connect(self.folder_panel.setVisible)
         self.splitter.splitterMoved.connect(self._queue_thumbnails)
         self.file_list.verticalScrollBar().valueChanged.connect(self._queue_thumbnails)
         self._summary()
+
+    def _set_detailed(self, detailed):
+        """复用同一模型及选区，切换后让当前文件留在视野内。"""
+        view = self.file_list
+        current = view.currentItem()
+        view.setViewMode(view.ListMode if detailed else view.IconMode)
+        view.setFlow(view.TopToBottom if detailed else view.LeftToRight)
+        view.setWrapping(not detailed)
+        view.setMovement(view.Static)
+        grid = _COMPACT_GRID if self.height() < 490 else _GRID
+        view.setGridSize(QtCore.QSize() if detailed else grid)
+        view.doItemsLayout()
+        if current is not None and not current.isHidden():
+            view.scrollToItem(current)
+        self._queue_thumbnails()
+
+    def _toggle_history(self, expanded):
+        self.recent_label.setArrowType(QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow)
+        if not expanded:
+            self.recent_list.clearSelection()
+        self.recent_list.setVisible(expanded and not self.recent_label.isHidden())
 
     def _choose_folder(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, '添加图像库文件夹')
@@ -373,11 +391,14 @@ class ArenaBrowser(QtWidgets.QWidget):
         self.refresh()
 
     def _sync_roots(self):
+        from weiview.app.widgets import icon
+
+        self.folder_heading.setText(f'文件夹引用 · {len(self._roots)}')
         sources = same_name_source_parents((Path(root).name, root) for root in self._roots)
         with QtCore.QSignalBlocker(self.folder_list):
             self.folder_list.clear()
             for root in self._roots:
-                item = QtWidgets.QListWidgetItem(_folder_label(root, sources))
+                item = QtWidgets.QListWidgetItem(icon('folder-open'), _folder_label(root, sources))
                 item.setData(_PATH, root)
                 item.setToolTip(root)
                 self.folder_list.addItem(item)
@@ -399,8 +420,13 @@ class ArenaBrowser(QtWidgets.QWidget):
 
     def get_config(self):
         """Return plain values for the host's own QSettings storage."""
-        return dict(roots=list(self._roots), recursive=self.recursive_check.isChecked(),
-                    watch=self.watch_check.isChecked())
+        config = dict(roots=list(self._roots), recursive=self.recursive_check.isChecked(),
+                      watch=self.watch_check.isChecked())
+        if self.detail_button.isChecked():
+            config['view'] = 'details'
+        if not self.recent_label.isChecked():
+            config['history_collapsed'] = True
+        return config
 
     def set_history_store(self, settings, *, max_entries=24):
         """Attach the host's QSettings; restore recents without scanning sources."""
@@ -479,8 +505,13 @@ class ArenaBrowser(QtWidgets.QWidget):
                     key = os.path.normcase(path)
                     if key not in versions or entry['updated_ns'] > versions[key]:
                         versions[key] = entry['updated_ns']
-                        edited[key] = (icon, '最后编辑预览' + (
-                            ' · 序列 ' + entry['series_key'] if entry['series_key'] else ''))
+                        shape = entry['display_metadata'].get('shape')
+                        dimensions = '编辑预览'
+                        if isinstance(shape, list) and len(shape) == 5 and all(type(n) is int for n in shape):
+                            dimensions = '编辑 · ' + image_dimensions('TCZYX', shape)
+                        series = entry['series_key']
+                        description = '最后编辑预览' + (f' · 序列 {series}' if series else '')
+                        edited[key] = (icon, description, dimensions)
                         originals[key] = path
                 else:
                     item.setIcon(source_icon(icon_name))
@@ -509,6 +540,7 @@ class ArenaBrowser(QtWidgets.QWidget):
                 else:
                     item.setIcon(QtGui.QIcon())
                     item.setData(_STATE, 'pending')
+                    item.setData(DIMENSIONS, None)
                     self._update_file_label(item, record)
                     item.setToolTip(self._record_tip(record))
         self._filter_recent(self.search_edit.text().strip().casefold())
@@ -526,16 +558,24 @@ class ArenaBrowser(QtWidgets.QWidget):
                 item.setSelected(False)
             else:
                 shown += 1
+        self.recent_label.setText(f'最近打开 · {shown}')
         self.recent_label.setVisible(bool(shown))
-        self.recent_list.setVisible(bool(shown))
+        self.recent_list.setVisible(bool(shown) and self.recent_label.isChecked())
 
     def _recent_selection_changed(self):
         if self.recent_list.selectedItems():
             self.file_list.clearSelection()
         self._update_actions()
+        self._summary()
 
     def _open_recent(self, item):
-        if item is None or item.isHidden() or self._closed or self._busy:
+        if item is not None and not item.isHidden():
+            self.open_history_row(self.recent_list.row(item))
+
+    def open_history_row(self, row):
+        """Open a history entry from either view, independent of library search."""
+        item = self.recent_list.item(row)
+        if item is None or self._closed or self._busy:
             return
         entry = item.data(_RECORD)
         path = Path(entry['path'])
@@ -547,7 +587,7 @@ class ArenaBrowser(QtWidgets.QWidget):
             tip = item.toolTip()
             if '源不可访问' not in tip:
                 item.setToolTip(tip + '\n源不可访问，请检查位置。')
-            return
+            return self.status_label.text()
         metadata = dict(entry['display_metadata'], series_key=entry['series_key'], kind=entry['kind'])
         self.recentOpenRequested.emit(str(path), metadata)
 
@@ -555,12 +595,16 @@ class ArenaBrowser(QtWidgets.QWidget):
         return self._edited_icons.get(os.path.normcase(path))
 
     def _set_preview_icon(self, item, cached):
-        icon, description = cached
+        icon, description, dimensions = cached
         record = item.data(_RECORD)
         item.setIcon(icon)
         item.setData(_STATE, 'ready')
+        item.setData(DIMENSIONS, dimensions)
         self._update_file_label(item, record)
-        item.setToolTip(self._record_tip(record) + '\n' + description)
+        tip = self._record_tip(record)
+        if dimensions:
+            tip += '\n' + dimensions
+        item.setToolTip(tip + '\n' + description)
 
     def _update_file_label(self, item, record):
         label = record['name']
@@ -576,6 +620,11 @@ class ArenaBrowser(QtWidgets.QWidget):
         if self._closed:
             return
         roots = config.get('roots', self._roots)
+        if config.get('view') == 'details':
+            self.detail_button.setChecked(True)
+        else:
+            self.grid_button.setChecked(True)
+        self.recent_label.setChecked(not config.get('history_collapsed', False))
         self._roots = list(dict.fromkeys(str(Path(root).expanduser().resolve()) for root in roots))
         with QtCore.QSignalBlocker(self.recursive_check), QtCore.QSignalBlocker(self.watch_check):
             self.recursive_check.setChecked(bool(config.get('recursive', self.recursive_check.isChecked())))
@@ -601,10 +650,12 @@ class ArenaBrowser(QtWidgets.QWidget):
             return
         enabled = not self._busy and not self._closed
         recent_selected = any(not item.isHidden() for item in self.recent_list.selectedItems())
-        self.open_button.setEnabled(enabled and bool(self.selected_paths() or recent_selected))
+        paths = self.selected_paths()
+        self.open_button.setEnabled(enabled and bool(paths or recent_selected))
+        self.plot_button.setEnabled(enabled and bool(self._selected_project(paths)))
         self.recent_list.setEnabled(enabled)
         self.empty_button.setEnabled(enabled)
-        self.stack_button.setEnabled(enabled and bool(self.selected_paths() or self.folder_list.selectedItems()))
+        self.stack_button.setEnabled(enabled and bool(paths or self.folder_list.selectedItems()))
         self.remove_button.setEnabled(not self._closed and bool(self.folder_list.selectedItems()))
         self.new_folder_button.setEnabled(not self._closed)
 
@@ -719,12 +770,10 @@ class ArenaBrowser(QtWidgets.QWidget):
                     if new or old_records[path] != record:
                         item.setData(_RECORD, record)
                         item.setToolTip(self._record_tip(record))
+                        item.setData(DIMENSIONS, None)
                         cached = self._edited_preview(path) or self._cache.get(self._key(record))
                         if cached:
-                            icon, description = cached
-                            item.setIcon(icon)
-                            item.setToolTip(self._record_tip(record) + '\n' + description)
-                            item.setData(_STATE, 'ready')
+                            self._set_preview_icon(item, cached)
                         else:
                             item.setIcon(QtGui.QIcon())
                             item.setData(_STATE, 'pending')
@@ -746,14 +795,19 @@ class ArenaBrowser(QtWidgets.QWidget):
     @staticmethod
     def _record_tip(record):
         kind = '工程' if record['kind'] == 'project' else '数据'
-        return f"{record['path']}\n{kind} · {record['size']:,} bytes"
+        return f"{record['path']}\n{kind} · {file_size(record['size'])} · 修改于 {modified_time(record)}"
 
     def _summary(self):
         shown = sum(not self.file_list.isRowHidden(row) for row in range(len(self._records)))
         count = len(self._records)
         query = bool(self.search_edit.text().strip())
         self._show_file_state(shown, query)
-        text = f'{shown} / {count} 个文件 · 已选 {len(self.selected_paths())}'
+        selected = self.file_list.selectedItems()
+        text = f'{shown} / {count} 个文件 · 已选 {len(selected)}'
+        if selected:
+            text += ' · ' + file_size(sum(item.data(_RECORD)['size'] for item in selected))
+        elif self.recent_list.selectedItems():
+            text = '已选最近打开的来源 · 1 项'
         if self._scan_job is not None:
             text = '正在扫描文件夹…'
         elif self._scan_failure:
@@ -842,8 +896,11 @@ class ArenaBrowser(QtWidgets.QWidget):
         grid = self.file_list.gridSize()
         # Sample each half-cell, independent of library size and scroll offset.
         rows = set()
-        for y in range(0, viewport.height(), max(1, grid.height() // 2)):
-            for x in range(0, viewport.width(), max(1, grid.width() // 2)):
+        detailed = self.file_list.viewMode() == QtWidgets.QListView.ListMode
+        row_height = ROW_HEIGHT if detailed else grid.height()
+        samples = (8,) if detailed else range(0, viewport.width(), max(1, grid.width() // 2))
+        for y in range(0, viewport.height(), max(1, row_height // 2)):
+            for x in samples:
                 index = self.file_list.indexAt(QtCore.QPoint(x, y))
                 if index.isValid():
                     rows.add(index.row())
@@ -891,8 +948,8 @@ class ArenaBrowser(QtWidgets.QWidget):
         height, width = rgb.shape[:2]
         image = QtGui.QImage(rgb.data, width, height, rgb.strides[0], QtGui.QImage.Format_RGB888).copy()
         icon = QtGui.QIcon(QtGui.QPixmap.fromImage(image))
-        description = result['description']
-        cached = (icon, description)
+        dimensions = image_dimensions(result.get('axes', ''), result.get('shape', ()))
+        cached = (icon, result['description'], dimensions)
         self._cache[key] = cached
         self._cache.move_to_end(key)
         self._set_preview_icon(item, cached)
@@ -936,6 +993,25 @@ class ArenaBrowser(QtWidgets.QWidget):
         if self._preflight(paths):
             if len(paths)==1:self.openRequested.emit(paths[0])
             else:self.openBatchRequested.emit(paths)
+
+    def _selected_project(self, paths):
+        """只对明确选中的单个维观工程启用图表入口。"""
+        if not paths:
+            paths = [item.data(_PATH) for item in self.recent_list.selectedItems() if not item.isHidden()]
+        if len(paths) == 1 and Path(paths[0]).suffix.lower() == '.weiview':
+            return paths[0]
+        return None
+
+    def _request_plot(self):
+        paths = self.selected_paths()
+        project = self._selected_project(paths)
+        if not project or not self._preflight(paths):
+            return
+        if not Path(project).is_file():
+            self.status_label.setText('工程文件不可访问，请检查位置。')
+            self.status_label.setToolTip(project)
+            return
+        self.plotRequested.emit(project)
 
     def _request_stack(self):
         paths = self.selected_paths()
@@ -992,15 +1068,13 @@ class ArenaBrowser(QtWidgets.QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = event.size().height() < 430
-        grid = _COMPACT_GRID if compact else _GRID
-        if self.recent_list.gridSize() == grid:
-            return
-        icon_size = QtCore.QSize(96, 40) if compact else QtCore.QSize(132, 94)
-        for view in (self.recent_list, self.file_list):
-            view.setGridSize(grid)
-            view.setIconSize(icon_size)
-        self.recent_list.setFixedHeight(grid.height() + (14 if compact else 22))
+        compact = event.size().height() < 490
+        recent_grid = _COMPACT_RECENT if compact else _RECENT_GRID
+        if self.recent_list.gridSize() != recent_grid:
+            self.recent_list.setGridSize(recent_grid)
+            self.recent_list.setFixedHeight(recent_grid.height() + 18)
+            if self.file_list.viewMode() == QtWidgets.QListView.IconMode:
+                self.file_list.setGridSize(_COMPACT_GRID if compact else _GRID)
 
     def hideEvent(self, event):
         self._thumb_timer.stop()

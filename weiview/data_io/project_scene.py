@@ -94,9 +94,10 @@ def decode_project_scene(ds, state, arrays, project_dir, *, cancel=None):
             from weiview.spots.spot_display import validate_spot_display
             if record.get('kind')!='spots':raise ValueError('斑点显示模式仅适用于斑点。')
             record['spot_display']=validate_spot_display(record['spot_display'])
-    from weiview.scene.roi_box_core import validate_bounds, world_edges
+    from weiview.scene.roi_box_core import read_regions, validate_bounds, world_edges
     full_roi=tuple((0,n-1) for n in ds.shape[-3:][::-1])
     state['roi']=validate_bounds(state.get('roi',full_roi),ds.shape[-3:])
+    state['saved_regions'] = read_regions(state.get('saved_regions', ()), ds.shape[-3:])
     world_edges(state['roi'],ds.shape[-3:],ds.spacing)
     view=state.get('workspace_view')
     if view is not None:

@@ -1,4 +1,4 @@
-"""Desktop shell reconstructed from the supplied Imaris training photographs."""
+"""维观科研图像工作站。Microscopy workspace and scientific analysis tools."""
 from collections import Counter
 from pathlib import Path
 import csv
@@ -33,12 +33,13 @@ KINDS = [('spots','斑点 · Spots','circle-dot'),('surface','表面 · Surfaces
 class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f'维观  Weiview  {__version__}  |  三维图像工作站')
+        self.setWindowTitle(f'维观  Weiview  {__version__}  |  科研图像与三维分析工作站')
         from weiview.app.identity import app_icon
         self.setWindowIcon(app_icon())
         self.resize(1460,930)
         self.setMinimumSize(840,540)
         self.dataset = None
+        self.saved_regions = ()
         self.original = None
         self.channels = []
         self.objects = []
@@ -160,7 +161,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
     def _action(self,menu,text,fn,shortcut=None,ico=None,*,requires_data=False):
         a=QtWidgets.QAction(icon(ico) if ico else QtGui.QIcon(),text,self)
         a.triggered.connect(fn)
-        if shortcut:a.setShortcut(shortcut)
+        if shortcut:
+            from weiview.app.shortcuts import bind_shortcut
+            bind_shortcut(a, shortcut)
         if requires_data:
             self._dataset_actions.append(a);a.setEnabled(self.dataset is not None)
         menu.addAction(a)
@@ -168,59 +171,67 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
 
     def _build_menu(self):
         file=self.menuBar().addMenu('文件')
-        self.open_volume_action=self._action(file,'打开体数据…',self.open_file,'Ctrl+O','folder-open')
-        self._action(file,'导入图像文件夹…',self.open_folder,'Ctrl+Shift+O','layers')
-        self._action(file,'FLIM模式…',self.open_lifetime,ico='palette',requires_data=True)
+        self.open_volume_action=self._action(file,'打开体数据…',self.open_file,'open','folder-open')
+        self._action(file,'导入图像文件夹…',self.open_folder,'folder','layers')
+        self.flim_action = self._action(file, 'FLIM模式…', self.open_lifetime, 'flim', 'palette')
         from weiview.scalar.scalar_time_import import open_time_folders
-        self.flim_time_action=self._action(file,'FLIM · 配对时间文件夹…',lambda:open_time_folders(self),ico='palette')
+        self.flim_time_action=self._action(file,'FLIM · 配对时间文件夹…',lambda:open_time_folders(self),'flim_time','palette')
         self._action(file,'文件转换 · 多序列 / IMS…',self.open_converter,ico='file-down')
         self._action(file,'打开内置快速示例',self.open_sample)
         self._action(file,'打开完整细胞数据',self.open_full_sample)
-        self._action(file,'打开项目…',self.open_project)
+        self._action(file,'打开项目…',self.open_project,'project')
         self._action(file,'导入分析对象 / 场景…',self.import_analysis_objects,ico='folder-open',requires_data=True)
         self._action(file,'导入斑点 / 轨迹坐标表…',self.import_coordinate_table,ico='folder-open',requires_data=True)
         self._action(file,'导入神经形态 SWC…',self.import_swc,ico='network',requires_data=True)
         self._action(file,'导入细胞组合 bundle…',lambda:self.import_cell_bundle(),ico='folder-open')
         file.addSeparator()
-        self.save_project_action=self._action(file,'保存项目',self.save_current_project,'Ctrl+S','save',requires_data=True)
-        self._action(file,'项目另存为…',self.save_project_as,'Ctrl+Alt+S','save',requires_data=True)
-        self._action(file,'导出完整体数据…',self.export_data,'Ctrl+Shift+S','file-down',requires_data=True)
-        self._action(file,'导出 ROI 体数据…',lambda:self.export_data(roi_only=True),'','scissors',requires_data=True)
-        self._action(file,'导出统计表…',self.export_csv,'Ctrl+E',requires_data=True)
+        self.save_project_action=self._action(file,'保存项目',self.save_current_project,'save','save',requires_data=True)
+        self._action(file,'项目另存为…',self.save_project_as,'save_as','save',requires_data=True)
+        self._action(file,'导出完整体数据…',self.export_data,'export_data','file-down',requires_data=True)
+        self._action(file,'导出 ROI 体数据…',lambda:self.export_data(roi_only=True),'export_roi','scissors',requires_data=True)
+        self._action(file,'导出统计表…',self.export_csv,'export_csv',requires_data=True)
         geometry_action=self._action(file,'导出所选几何对象…',self.export_geometry,ico='file-down',requires_data=True)
         geometry_action.setToolTip('在场景树用 Ctrl 或 Shift 多选表面、细胞、外部模型或文件夹。导出包含所选范围内的隐藏对象和其他时间帧。完整材质、纹理和统计可保存在维观工程中。')
         self.blender_export_action=self._action(file,'导出到 Blender…',self.export_blender_scene,ico='file-down',requires_data=True)
         self.blender_export_action.setToolTip('导出当前帧可见的表面、细胞和丝状管体，以及三维相机。GLB 通过 Blender 的 glTF 导入。')
         self._action(file,'导出神经形态 SWC…',self.export_swc,ico='network',requires_data=True)
         self._action(file,'导出细胞组合 bundle…',lambda:self.export_cell_bundle(),ico='file-down',requires_data=True)
-        self.snapshot_action=self._action(file,'导出当前视图快照…',self.snapshot,ico='camera',requires_data=True)
-        self._action(file,'复制当前视图到剪贴板…',lambda:self.export_snapshot(to_clipboard=True),requires_data=True)
-        self.animation_action=self._action(file,'三维动画与导出…',self.animation_dialog,ico='clapperboard',requires_data=True)
+        self.snapshot_action=self._action(file,'导出当前视图快照…',self.snapshot,'snapshot','camera',requires_data=True)
+        self._action(file,'复制当前视图到剪贴板…',lambda:self.export_snapshot(to_clipboard=True),'copy_view',requires_data=True)
+        self.animation_action=self._action(file,'三维动画与导出…',self.animation_dialog,'animation','clapperboard',requires_data=True)
         edit=self.menuBar().addMenu('编辑')
-        self.undo_action=self._action(edit,'撤销',self.undo_process,'Ctrl+Z','arrow-left')
-        self.redo_action=self._action(edit,'重做',lambda:self.edit_history.step(forward=True),ico='arrow-right')
-        self.redo_action.setShortcuts(['Ctrl+Y','Ctrl+Shift+Z'])
+        self.undo_action=self._action(edit,'撤销',self.undo_process,'undo','arrow-left')
+        self.redo_action=self._action(edit,'重做',lambda:self.edit_history.step(forward=True),'redo','arrow-right')
         edit.addSeparator()
-        self.clear_roi_action=self._action(edit,'清除 ROI',self.clear_roi,'Ctrl+Alt+R','x')
-        self.clear_roi_action.setToolTip('清除 ROI 选框并恢复完整图像（Ctrl+Alt+R）')
+        self.clear_roi_action=self._action(edit,'清除 ROI',self.clear_roi,'clear_roi','x')
+        self.clear_roi_action.setToolTip('清除 ROI 选框并恢复完整图像（' + self.clear_roi_action.shortcut().toString() + '）')
         self.clear_flim_mask_action=self._action(edit,'清除当前帧 FLIM 遮罩',lambda:self.scalar_workspace.clear_frame_mask(),ico='x')
         view=self.menuBar().addMenu('视图')
-        self.view_actions={}
-        for label,mode,key,glyph in [('三维视图','3d','Ctrl+1','box'),('切片','slice','Ctrl+2','layers'),
-                                     ('正交截面','section','Ctrl+3','scan')]:
-            self.view_actions[mode]=self._action(view,label,lambda checked=False,m=mode:self.set_view(m),
-                                                key,glyph,requires_data=True)
+        self.home_action = self._action(view, '返回主页', self.show_home, 'home')
+        self.view_actions = {}
+        for label, mode, glyph in [('三维视图', '3d', 'box'), ('切片', 'slice', 'layers'),
+                                    ('正交截面', 'section', 'scan')]:
+            self.view_actions[mode] = self._action(view, label, lambda checked=False, m=mode: self.set_view(m),
+                                                   mode, glyph, requires_data=True)
+        self.stats_action = self._action(view, '统计视图', self.show_statistics, 'stats', 'chart-scatter', requires_data=True)
+        self.arena_action = self._action(view, '图像库', self.show_arena, 'arena', 'layout-grid')
+        self.gallery_action = self._action(view, '科研画廊', self.open_figure_gallery, 'gallery', 'palette')
+        view.addSeparator()
         planes=view.addMenu('单切片方向')
         self.slice_plane_group=QtWidgets.QActionGroup(self);self.slice_plane_group.setExclusive(True)
         self.slice_plane_actions={}
         for plane in ('XY','XZ','YZ'):
-            action=self._action(planes,plane,lambda checked=False,p=plane:self.show_slice_plane(p),requires_data=True)
+            action=self._action(planes,plane,lambda checked=False,p=plane:self.show_slice_plane(p),plane,requires_data=True)
             action.setCheckable(True);self.slice_plane_group.addAction(action);self.slice_plane_actions[plane]=action
         planes.aboutToShow.connect(self.refresh_slice_plane_menu)
-        self._action(view,'显示调整…',self.show_display_controls,'Ctrl+D','sliders-horizontal',requires_data=True)
-        self.auto_range_all_action=self._action(view,'全部通道自动色阶',self.auto_range_all,requires_data=True)
-        self._action(view,'标尺工具',self.toggle_ruler,ico='ruler',requires_data=True)
-        self._action(view,'切片测量记录…',self.open_measurements,ico='ruler',requires_data=True)
+        self._action(view,'显示调整…',self.show_display_controls,'display','sliders-horizontal',requires_data=True)
+        self.auto_range_all_action=self._action(view,'全部通道自动色阶',self.auto_range_all,'auto_range',requires_data=True)
+        self._action(view,'标尺工具',self.toggle_ruler,'ruler','ruler',requires_data=True)
+        self._action(view,'切片测量记录…',self.open_measurements,'measurements','ruler',requires_data=True)
+        self.slice_roi_action = self._action(view, '矩形选区 / 切片 ROI', self.toggle_slice_roi,
+                                             'slice_roi', 'scissors', requires_data=True)
+        self.regions_action = self._action(view, 'ROI 列表…', self.open_regions,
+                                           ico='table', requires_data=True)
         self.roi_action=self._action(view,'三维 ROI 拖拽框',self.set_roi_visible,ico='scissors',requires_data=True)
         self.roi_action.setCheckable(True)
         self._action(view,'三维相机设置…',self.configure_camera,ico='camera',requires_data=True)
@@ -241,12 +252,12 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.rotation_center_reset_action=self._action(rotation,'恢复随相机焦点旋转',self.reset_rotation_center,requires_data=True)
         self.rotation_center_reset_action.setCheckable(True)
         rotation.aboutToShow.connect(self.refresh_rotation_center_menu)
-        self.navigation_action=self._action(view,'导航窗口',self.toggle_navigation,'Ctrl+Shift+N','scan',requires_data=True)
+        self.navigation_action=self._action(view,'导航窗口',self.toggle_navigation,'navigation','scan',requires_data=True)
         self.navigation_action.setCheckable(True)
-        self._action(view,'适应窗口',self.fit_current,'F',requires_data=True)
-        self._action(view,'重置相机',lambda:self.fit_current(True),'R',requires_data=True)
-        self._action(view,'全屏',self.fullscreen,'F11')
-        self._action(view,'适应当前屏幕',lambda:self.adapt_to_screen(True),'Ctrl+Shift+F11')
+        self._action(view,'适应窗口',self.fit_current,'fit',requires_data=True)
+        self._action(view,'重置相机',lambda:self.fit_current(True),'reset',requires_data=True)
+        self._action(view,'全屏',self.fullscreen,'fullscreen')
+        self._action(view,'适应当前屏幕',lambda:self.adapt_to_screen(True),'screen')
         from weiview.app.theme import THEME_OPTIONS
         appearance=view.addMenu('主题')
         self.theme_group=QtWidgets.QActionGroup(self);self.theme_group.setExclusive(True);self.theme_actions={}
@@ -262,34 +273,34 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.analysis_menu=analyze;analyze.setEnabled(False)
         for kind,label,ico in KINDS:
             fn=self.open_image_processing if kind=='process' else lambda checked=False,k=kind:self.choose_analysis(k)
-            action=self._action(analyze,label,fn,ico=ico,requires_data=True)
+            action = self._action(analyze, label, fn, 'process' if kind == 'process' else None, ico, requires_data=True)
             if kind=='process':self.image_process_action=action
         self._action(analyze,'平场校正 · 参考图…',self.open_flatfield,ico='sliders-horizontal')
         self._action(analyze,'实测 PSF 反卷积…',self.open_measured_psf,ico='scan',requires_data=True)
         self._action(analyze,'细胞组合 · 胞体 / 核 / 囊泡…',lambda:self.open_cell_workflow(),ico='scan')
         self._action(analyze,'Filaments · 路径/分支编辑…',lambda:self.open_filament_editor(),ico='network')
         self._action(analyze,'Tracks · 新建 / 编辑观察点与谱系…',lambda:self.open_track_editor(),ico='orbit')
-        self.coloc_action=self._action(analyze,'共定位 · 选区、阈值与结果通道…',self.open_coloc,ico='blend',requires_data=True)
+        self.coloc_action=self._action(analyze,'共定位 · 选区、阈值与结果通道…',self.open_coloc,'coloc','blend',requires_data=True)
         self._action(analyze,'对象关系 · 距离、重叠与接触…',lambda:self.open_relations(),ico='network')
         self._action(analyze,'斑点共定位 · 两组 / 三组…',lambda:self.open_spot_colocalization(),ico='blend')
         self._action(analyze,'表面时序关系…',lambda:self.open_contact_analysis(),ico='orbit')
         self._action(analyze,'Spots 邻近 Filaments…',self.open_filament_proximity,ico='network')
         self._action(analyze,'掩膜 / 距离变换通道…',self.open_mask_channel,ico='layers')
         self.vantage_action=self._action(analyze,'Vantage · 多维 / 时间 / 空间统计…',lambda:self.open_vantage(),
-                                         ico='chart-scatter',requires_data=True)
+                                         'vantage','chart-scatter',requires_data=True)
         self._action(analyze,'前景 / 背景训练分割…',lambda:self.open_pixel_classifier(),ico='scan')
         self._action(analyze,'三维交互切割表面…',lambda:self.open_surface_cut(),ico='scissors')
         self._action(analyze,'对象分类 / 标签分组…',lambda:self.open_classifications(),ico='filter')
         self._action(analyze,'计算体素形态统计',self.calculate_voxel_morphology,ico='chart-scatter',requires_data=True)
-        self._action(analyze,'计算当前预览',self.preview_analysis,'F5')
+        self._action(analyze,'计算当前预览',self.preview_analysis,'preview')
         self._action(analyze,'保存分析参数…',self.save_parameters)
         self._action(analyze,'载入分析参数…',self.load_parameters)
         data=self.menuBar().addMenu('数据')
-        self._action(data,'图像属性…',self.show_image_properties,'Ctrl+I','circle-help',requires_data=True)
+        self._action(data,'图像属性…',self.show_image_properties,'properties','circle-help',requires_data=True)
         self._action(data,'体素尺寸与单位…',self.calibrate,requires_data=True)
         self.resample_action=self._action(data,'三维重采样…',self.open_resample,requires_data=True)
-        self.add_channels_action=self._action(data,'添加通道…',self.open_add_channels,'Ctrl+Shift+A',requires_data=True)
-        self.delete_channels_action=self._action(data,'删除通道…',self.open_delete_channels,'Ctrl+Shift+B',requires_data=True)
+        self.add_channels_action=self._action(data,'添加通道…',self.open_add_channels,'add_channels',requires_data=True)
+        self.delete_channels_action=self._action(data,'删除通道…',self.open_delete_channels,'delete_channels',requires_data=True)
         from weiview.time.time_host import open_add_time, open_time_selection, open_time_information
         self.time_information_action=self._action(data,'时间信息…',lambda:open_time_information(self),requires_data=True)
         self.add_time_action=self._action(data,'添加时间点…',lambda:open_add_time(self),requires_data=True)
@@ -301,9 +312,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self._action(data,'组合批处理与历史…',self.open_batch_pipeline,ico='layout-grid')
         self._action(data,'图像拼接 · Stitcher…',self.open_stitcher,ico='layout-grid')
         helpmenu=self.menuBar().addMenu('帮助')
-        self._action(helpmenu,'操作说明与复现范围',self.show_help,'F1','circle-help')
-        self._action(helpmenu,'使用指引',self.show_workflow_guide,ico='circle-help')
-        self.agent_action=self._action(helpmenu,'Agent 助手',self.toggle_agent,'Ctrl+J','circle-help')
+        from weiview.app.shortcuts import show_shortcuts
+        self.shortcuts_action = self._action(helpmenu, '快捷工具与快捷键…', lambda: show_shortcuts(self),
+                                             'shortcuts', 'circle-help')
+        self._action(helpmenu,'操作说明与复现范围',self.show_help,'help','circle-help')
+        self.agent_action=self._action(helpmenu,'Agent 助手',self.toggle_agent,'agent','circle-help')
         self.agent_action.setCheckable(True)
         self._action(helpmenu,'打开项目目录',lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(ROOT))))
 
@@ -337,7 +350,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         # Match the series application's leading brand, before workspace navigation.
         self.brand_header=QtWidgets.QPushButton()
         self.brand_header.setCheckable(True);self.brand_header.setAutoDefault(False)
-        self.brand_header.setAccessibleName('返回主页');self.brand_header.setToolTip('返回主页，保留当前数据与场景')
+        self.brand_header.setAccessibleName('返回主页');self.brand_header.setToolTip(self.home_action.toolTip() + '，保留当前数据与场景')
         self.brand_header.clicked.connect(self.show_home)
         self.brand_header.setObjectName('brandHeader')
         self.brand_header.setText('维观 · Weiview')
@@ -349,10 +362,13 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.surpass_button=self._tool(bar,'三维工作区','box',self.return_to_workspace,checkable=True)
         self.surpass_button.setToolTip('返回工作区并保留当前视图。Ctrl+1 切换到三维视图。')
         self.stats_button=self._tool(bar,'统计视图','chart-scatter',self.show_statistics,checkable=True)
+        self.arena_button.setToolTip(self.arena_action.toolTip())
+        self.stats_button.setToolTip(self.stats_action.toolTip())
         self._workspace_buttons=dict(home=self.brand_header,arena=self.arena_button,surpass=self.surpass_button,stats=self.stats_button)
         self._workspace_group=QtWidgets.QButtonGroup(self)
         for button in self._workspace_buttons.values():self._workspace_group.addButton(button)
         self.brand_header.setChecked(True)
+        gallery_tool = self._command_tool(bar, self.gallery_action, '科研画廊')
         self._command_tool(bar,self.vantage_action,'Vantage')
         bar.addSeparator()
         for action in (self.undo_action,self.redo_action,self.clear_roi_action):
@@ -370,12 +386,13 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self._command_tool(bar,self.coloc_action,'共定位')
         self._command_tool(bar,self.animation_action,'动画')
         self._command_tool(bar,self.snapshot_action,'快照')
-        self.agent_action.setToolTip('打开 / 关闭 Agent 助手（Ctrl+J）')
+        self.agent_action.setToolTip('打开 / 关闭 ' + self.agent_action.toolTip())
         self.agent_button=self._command_tool(bar,self.agent_action,'Agent')
         spacer=QtWidgets.QWidget();spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Preferred)
         bar.addWidget(spacer)
         bar.bind_commands(self.brand_header,bar.findChildren(QtWidgets.QToolButton,'CommandButton'),
-                          keep_labels=(self.arena_button,self.surpass_button,self.stats_button,open_tool,save_tool))
+                          keep_labels=(self.arena_button, self.surpass_button, self.stats_button,
+                                       gallery_tool, open_tool, save_tool))
 
     def set_appearance(self,theme_id):
         from weiview.app.theme import apply_theme, THEME_OPTIONS
@@ -405,7 +422,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.scene_flim_button=QtWidgets.QToolButton();self.scene_flim_button.setIcon(icon('palette'))
         self.scene_flim_button.setText('FLIM模式');self.scene_flim_button.setAccessibleName('FLIM模式')
         self.scene_flim_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.scene_flim_button.setToolTip('从场景数据列表选择强度和寿命，使用三维标量伪彩渲染。')
+        self.scene_flim_button.setToolTip(self.flim_action.toolTip() + '\n从场景数据列表选择强度和寿命，使用三维标量伪彩渲染。')
         self.scene_flim_button.clicked.connect(self.open_lifetime);row.addWidget(self.scene_flim_button)
         row.addStretch()
         b=QtWidgets.QToolButton();b.setIcon(icon('trash-2'));b.setToolTip('移除选中的体积、FLIM 来源或分析对象');b.clicked.connect(self.remove_selected);row.addWidget(b)
@@ -453,13 +470,18 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.slice_roi_button.setText('矩形选区');self.slice_roi_button.setIcon(icon('scissors'))
         self.slice_roi_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.slice_roi_button.setCheckable(True)
-        self.slice_roi_button.setToolTip('在切片上左键拖动，松开后仅显示选区。第三条轴沿用当前 ROI 范围，可在正交截面补选。')
+        self.slice_roi_button.setToolTip(self.slice_roi_action.toolTip() + '\n在切片上左键拖动，松开后仅显示选区。第三条轴沿用当前 ROI 范围，可在正交截面补选。')
         self.slice_roi_button.toggled.connect(self._set_slice_roi_drawing)
         header.addWidget(self.slice_roi_button)
         self.slice_clear_roi_button=QtWidgets.QToolButton()
         self.slice_clear_roi_button.setDefaultAction(self.clear_roi_action)
         self.slice_clear_roi_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         header.addWidget(self.slice_clear_roi_button)
+        self.regions_button = QtWidgets.QToolButton()
+        self.regions_button.setDefaultAction(self.regions_action)
+        self.regions_button.setToolTip('ROI 列表 · 添加、移除或应用当前体积的选区')
+        header.addWidget(self.regions_button)
+        self.regions_button.hide()
         self.slice_roi_button.hide();self.slice_clear_roi_button.hide()
         self.sections.cursorChanged.connect(self.refresh_navigation)
         self.sections.measured.connect(lambda d:self.statusBar().showMessage(f'测量距离：{d:.5g} {self.dataset.unit}',10000))
@@ -467,6 +489,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.pages.addWidget(self.view);self.pages.addWidget(self.sections)
         self.empty=self._empty_page();self.pages.addWidget(self.empty)
         self.arena=self._arena_page();self.pages.addWidget(self.arena)
+        self.empty.bind_recents(self.arena_browser)
         self.stats=self._stats_page();self.pages.addWidget(self.stats)
         self.pages.setCurrentWidget(self.empty)
         viewrow.addWidget(self.pages,1)
@@ -489,12 +512,15 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self.scene_mode_actions[key]=action
         self.scene_mode.setMenu(mode_menu)
         cl.addWidget(self.scene_mode)
+        self.plane_tools = {}
         for name,ico,callback in [('适应窗口','focus',lambda:self.fit_current()),('重置相机','orbit',lambda:self.fit_current(True)),
-                                  ('XY 视角','layers',lambda:self.view.orient('XY')),('XZ 视角','box',lambda:self.view.orient('XZ')),
-                                  ('YZ 视角','move-3d',lambda:self.view.orient('YZ')),('ROI 选框','scissors',self.toggle_view_roi),
+                                  ('XY 视角','layers',lambda:self.orient_workspace('XY')),('XZ 视角','box',lambda:self.orient_workspace('XZ')),
+                                  ('YZ 视角','move-3d',lambda:self.orient_workspace('YZ')),('ROI 选框','scissors',self.toggle_view_roi),
                                   ('标尺','ruler',self.toggle_ruler),('全屏','maximize',self.fullscreen)]:
             b=QtWidgets.QToolButton();b.setIcon(icon(ico));b.setToolTip(name);b.setAccessibleName(name)
-            if name=='适应窗口':b.setToolTip('适应当前视图 · F：让当前图像完整居中显示')
+            if name.endswith(' 视角'):
+                self.plane_tools[name[:2]] = b
+            elif name=='适应窗口':b.setToolTip('适应当前视图 · F：让当前图像完整居中显示')
             elif name=='重置相机':b.setToolTip('重置视图 / Reset Zoom · R：截面恢复缩放和平移，三维恢复默认相机')
             elif name=='ROI 选框':
                 self.view_roi_button=b
@@ -656,6 +682,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.split_distance=spin(0,0,1e6,3)
         self.split_distance.setToolTip('0 不拆分；大于 0 时按物理距离变换种子做分水岭拆分。')
         self.min_voxels=QtWidgets.QSpinBox();self.min_voxels.setRange(1,100000000);self.min_voxels.setValue(30)
+        self.allow_loops = QtWidgets.QCheckBox('允许骨架成环')
+        self.allow_loops.setChecked(True)
+        self.allow_loops.setToolTip('关闭后按物理边长保留每个连通分量的最小生成树，去除环路后重新统计长度。')
         self.measure_morphology=QtWidgets.QCheckBox('计算体素盒面积、等效直径与球形度')
         self.measure_morphology.setToolTip('完整标签边界的暴露体素面面积，包含孔洞；不是平滑网格面积。新增统计不改写已有体积和强度。')
         self.diameter=spin(5,0.001,1e6,3)
@@ -701,6 +730,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.track_label_source.currentIndexChanged.connect(self.analysis_changed)
         self.param_rows={}
         for key,label,w in [('threshold','强度阈值',self.threshold),('auto_threshold','自动阈值',self.auto_threshold),('sigma','平滑 σ（体素）',self.sigma),
+                            ('allow_loops', '自动骨架', self.allow_loops),
                             ('background_sigma','背景 σ（物理单位）',self.background_sigma),('split_distance','拆分种子间距',self.split_distance),
                             ('min_voxels','最小体素数',self.min_voxels),('measure_morphology','体素形态统计',self.measure_morphology),('diameter','斑点直径（物理单位）',self.diameter),
                             ('spot_ellipsoid','Z 椭球模型',self.spot_ellipsoid),('spot_diameter_z','Z 估计直径',self.spot_diameter_z),('spot_background_sigma','局部背景 σ',self.spot_background_sigma),
@@ -715,6 +745,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                             ('track_overlap_min','重叠比例下限 ≥',self.track_overlap_min),('track_divisions','候选分裂',self.track_divisions),
                             ('track_label_source','标签来源',self.track_label_source)]:
             labelw=QtWidgets.QLabel(label);self.params.addRow(labelw,w);self.param_rows[key]=(labelw,w)
+        from weiview.surfaces.surface_detail import install_detail_button
+        self.surface_detail_button = install_detail_button(self)
         parameter_layout.addLayout(self.params);bl.addWidget(parameter_card)
         classification_card,classification_layout=self._settings_card('创建后的对象分类')
         self.classification_enabled_checkbox=QtWidgets.QCheckBox('按保存的属性规则分类')
@@ -755,7 +787,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         rg.addWidget(self.creation_full_image_final,6,0,1,3)
         self.crop_scope.toggled.connect(self.creation_spatial_controls)
         self.crop_scope.toggled.connect(self.edit_history.refresh)
-        reset=QtWidgets.QPushButton('清除 ROI');reset.clicked.connect(self.clear_roi);rg.addWidget(reset,7,0,1,3)
+        reset=QtWidgets.QPushButton('清除 ROI');reset.clicked.connect(self.clear_roi);rg.addWidget(reset,7,0,1,2)
+        regions = QtWidgets.QPushButton('ROI 列表…')
+        regions.clicked.connect(self.regions_action.trigger)
+        rg.addWidget(regions, 7, 2)
         bl.addWidget(self.roi_box)
         self.pixel_button=QtWidgets.QPushButton('前景 / 背景训练分割…')
         self.pixel_button.clicked.connect(lambda:self.open_pixel_classifier());bl.addWidget(self.pixel_button)
@@ -778,7 +813,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.workflow_help=note('先在场景树选对象，再调外观或查看统计。新建对象：创建页计算预览 → 应用；Ctrl+S 保存。')
         outer.addWidget(self.workflow_help)
         row=QtWidgets.QHBoxLayout()
-        self.workflow_help_button=QtWidgets.QPushButton('怎么用？');self.workflow_help_button.clicked.connect(self.show_workflow_guide);row.addWidget(self.workflow_help_button)
+        self.workflow_help_button=QtWidgets.QPushButton('怎么用？');self.workflow_help_button.clicked.connect(self.show_help);row.addWidget(self.workflow_help_button)
         ask=QtWidgets.QPushButton('问 Agent');ask.clicked.connect(self.open_agent);row.addWidget(ask);outer.addLayout(row)
         selection,l=self._settings_card('三维实例选择')
         self.scene_selection_info=note('在三维图中点选实例；选中以黄色边线显示。');l.addWidget(self.scene_selection_info)
@@ -876,10 +911,18 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         outer.addWidget(operations);outer.addStretch()
         return self._scroll(body)
 
+    def open_figure_gallery(self):
+        from weiview.figures.gallery_dialog import GalleryDialog
+        dialog = GalleryDialog(self)
+        dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dialog.open()
+
     def _empty_page(self):
         from weiview.app.welcome_page import WelcomePage
         return WelcomePage(on_open=self.open_file,on_folder=self.open_folder,on_project=self.open_project,
-                           on_sample=self.open_sample,on_help=self.show_help)
+                           on_sample=self.open_sample,on_help=self.show_help,
+                           gallery=self.gallery_action, shortcuts=self.shortcuts_action,
+                           library=self.arena_action)
 
     def _arena_page(self):
         w=QtWidgets.QWidget();l=QtWidgets.QVBoxLayout(w)
@@ -891,6 +934,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         from weiview.library.arena_browser import ArenaBrowser
         self.arena_browser=ArenaBrowser();l.addWidget(self.arena_browser,1)
         from weiview.data_io.multiple_open import open_paths
+        from weiview.library.arena_host import open_project_plot
+        self.arena_browser.plotRequested.connect(lambda path: open_project_plot(self, path))
         self.arena_browser.openRequested.connect(lambda path:open_paths(self,[path]))
         self.arena_browser.openBatchRequested.connect(lambda paths:open_paths(self,paths))
         self.arena_browser.stackRequested.connect(self.inspect_folder)
@@ -935,7 +980,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         return w
 
     def _build_status(self):
-        self.statusBar().showMessage('就绪 · 打开体数据或加载公开示例')
+        self.statusBar().showMessage('Ctrl+Shift+P  搜索工具与快捷键')
         from weiview.rendering.render_status import RenderTimeLabel
         self.render_label=RenderTimeLabel(self);self.statusBar().addPermanentWidget(self.render_label)
         from weiview.app.resource_status import ResourceMonitor
@@ -1252,12 +1297,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 series_index=metadata.get('series_key') or None,display=metadata)
 
     def inspect_image_series(self,path,backend,*,series_index=None,display=None):
-        import tempfile
-        from weiview.data_io.format_dialog import reader_options
+        from weiview.data_io.format_dialog import reader_cache, reader_options
         from weiview.data_io.format_conversion import inspect_input, load_input
         try:
-            cache_root=ROOT/'temp';cache_root.mkdir(exist_ok=True)
-            cache=tempfile.TemporaryDirectory(prefix='import-live-',dir=cache_root)
+            cache = reader_cache(ROOT / 'temp', 'import-live-')
         except OSError as error:self.error('无法创建图像导入缓存：'+str(error));return
         options=reader_options(self.settings);workdir=Path(cache.name)
         handed_off=False
@@ -1366,6 +1409,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if self.volume_transfer_dialog:self.volume_transfer_dialog.reject()
         self.display_timer.stop();self._display_channel=None;self._opacity_dirty=False;self._histogram_binding=None
         objects_file=self._project_objects_file if project_path is not None and project_path==self.project_path else None
+        if (not preserve_edit_history or self.dataset is None or dataset is None
+                or self.dataset.shape[-3:] != dataset.shape[-3:]):
+            self.saved_regions = ()
         self.dataset=dataset;self.original=dataset;self.project_path=project_path;self._project_objects_file=objects_file
         if not preserve_edit_history:
             self.edit_history.clear()
@@ -1544,7 +1590,15 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         page=self.pages.currentWidget()
         in_slices=page is self.sections
         self.slice_roi_button.setVisible(in_slices);self.slice_clear_roi_button.setVisible(in_slices)
-        self.view_roi_button.setVisible(page is self.view)
+        self.regions_button.setVisible(in_slices)
+        for control in (self.view_roi_button, self.parallel, self.colorbar_toggle, self.quality):
+            control.setVisible(page is self.view)
+        for plane, button in self.plane_tools.items():
+            title = plane + (' 切片' if in_slices else ' 视角')
+            button.setText(plane if in_slices else '')
+            button.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly if in_slices else QtCore.Qt.ToolButtonIconOnly)
+            button.setAccessibleName(title)
+            button.setToolTip(self.slice_plane_actions[plane].toolTip() if in_slices else title)
         if not in_slices:self.sections.set_roi_drawing(False,refresh=False)
         if page is self.view or page is self.sections:name='surpass'
         elif page is self.empty:name='home'
@@ -1810,6 +1864,13 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if mode=='3d':self.pages.setCurrentWidget(self.view);self.view.request_render()
         else:self.pages.setCurrentWidget(self.sections);self.sections.set_mode(mode=='section')
 
+    def orient_workspace(self, plane):
+        """切片页切换实际截面，三维页只改变相机方向。"""
+        if self.pages.currentWidget() is self.sections:
+            self.show_slice_plane(plane)
+        elif self.pages.currentWidget() is self.view:
+            self.view.orient(plane)
+
     def show_slice_plane(self,plane):
         if self.dataset is None or self.busy:return
         self.sections.set_slice_plane(plane)
@@ -1989,7 +2050,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         watch_screen(self,self.adapt_to_screen)
 
     def toggle_ruler(self):
-        if self.dataset is None:return
+        if self.dataset is None or self.busy:
+            return
+        self.return_to_workspace()
         if self.pages.currentWidget()==self.sections:
             enabled=not self.sections.canvases['XY'].measuring
             self.sections.set_measuring(enabled)
@@ -2177,7 +2240,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             'surface':{'threshold','sigma','min_voxels','background_sigma','split_distance','measure_morphology'},
             'spots':{'threshold','diameter','spot_ellipsoid','spot_diameter_z','spot_background_sigma','spot_fit_method','spot_quality_min','spot_quality_max'},
             'cells':{'threshold','seed_distance','min_voxels','measure_morphology'},
-            'filaments':{'threshold','min_voxels'},
+            'filaments':{'threshold','min_voxels','allow_loops'},
             'coloc':{'threshold','threshold_b','channel_b'},
             'process':{'sigma','method','iterations'},
             'crop':set(),
@@ -2245,6 +2308,16 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         return (self.kind_combo.currentData() in ('spots','surface','cells','filaments')
                 and self.crop_scope.isChecked() and self.creation_full_image_final.isChecked())
 
+    def open_regions(self):
+        if self.dataset is None or self.busy:
+            return
+        from weiview.scene.roi_list import RegionDialog
+        if self._roi_edit_timer.isActive():
+            self._roi_edits_changed(remember=True)
+        dialog = RegionDialog(self)
+        dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dialog.open()
+
     def roi_bounds(self):
         self.view.roi.flush()
         ranges=[(a.value(),b.value()) for a,b in self.roi_fields]
@@ -2266,7 +2339,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         from weiview.app.edit_history import RoiState
         self.view.roi.flush()
         return RoiState(tuple(bounds if bounds is not None else self.view.roi.bounds),self.clip_enabled,
-                        self.view.roi.requested_visible,self.crop_scope.isChecked(),self.creation_full_image_final.isChecked())
+                        self.view.roi.requested_visible,self.crop_scope.isChecked(),
+                        self.creation_full_image_final.isChecked(),self.saved_regions)
 
     def roi_can_clear(self):
         return (self.clip_enabled or self.view.roi.requested_visible or self.sections.roi_drawing
@@ -2274,6 +2348,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 or tuple((a.value(),b.value()) for a,b in self.roi_fields)!=self._full_roi_bounds())
 
     def restore_roi(self,state,*,position=None):
+        self.saved_regions = state.saved_regions
         self.sections.set_roi_drawing(False)
         self.view.roi.set_bounds(state.bounds)
         self.clip_enabled=state.clipped
@@ -2289,10 +2364,18 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         from weiview.app.edit_history import RoiState
         previous=self.roi_state()
         indices=tuple(self.sections.indices)
-        cleared=RoiState(self._full_roi_bounds(),False,False,False,False)
+        cleared=RoiState(self._full_roi_bounds(),False,False,False,False,self.saved_regions)
         self.restore_roi(cleared)
         if previous!=cleared:self.edit_history.record_roi(previous,indices)
         self.statusBar().showMessage('已清除 ROI，恢复完整图像。',5000)
+
+    def toggle_slice_roi(self):
+        """保留当前切面，从其他页面进入时恢复上次的切片布局。"""
+        if self.dataset is None or self.busy:
+            return
+        if self.pages.currentWidget() is not self.sections:
+            self.set_view('section' if self._workspace_view == 'section' else 'slice')
+        self.slice_roi_button.click()
 
     def _set_slice_roi_drawing(self, enabled):
         self.sections.set_roi_drawing(enabled and not self.busy and self.pages.currentWidget() is self.sections)
@@ -2424,6 +2507,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                     spot_quality_min=self.spot_quality_min.value(),spot_quality_max=self.spot_quality_max.value(),
                     threshold_b=self.threshold_b.value())
         kind=self.kind_combo.currentData()
+        if kind == 'filaments':
+            params['allow_loops'] = self.allow_loops.isChecked()
         if kind in ('surface','cells') and self.measure_morphology.isChecked():params['measure_morphology']=True
         if kind in self.classification_enabled_kinds:
             params['classifications']=copy.deepcopy(self.classification_profiles[kind])
@@ -2583,6 +2668,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             final_full_image=True if kind in ('spots','surface','cells','filaments') and self.creation_full_image_final.isChecked() else None)
 
     def restore_parameter_fields(self,params):
+        if self.kind_combo.currentData() == 'filaments':
+            self.allow_loops.setChecked(params.get('allow_loops', True))
         self.measure_morphology.setChecked(params.get('measure_morphology',False))
         kind=self.kind_combo.currentData()
         if kind in ('spots','surface','cells'):
@@ -5120,7 +5207,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 scene_selection['active_scene_uid'] = self._inspected_object_uid
         state=dict(channels=self.channels,frame=self.current_frame,camera=self.view.camera_state(),scene_text=self.view.scene_text.parameters(),measurement_records=copy.deepcopy(self.measurement_records),measurement_next_id=self._next_measurement_id,
                     render_mode=self.view.mode,scene_appearance=dict(self.view.scene_appearance),objects=[{k:v for k,v in o.items() if k!='result'} for o in self.objects],
-                    roi=roi.bounds,roi_box_visible=roi.visible,clip_enabled=roi.clipped,keyframes=self.keyframes,table_rows=self.rows,
+                    roi=roi.bounds,saved_regions=roi.saved_regions,roi_box_visible=roi.visible,
+                    clip_enabled=roi.clipped,keyframes=self.keyframes,table_rows=self.rows,
                     selected_channel=self.channel_combo.currentIndex(),analysis_kind=self.kind_combo.currentData(),
                     analysis_params=self.current_params(),analysis_second_channel=self.channel_b.currentIndex(),
                     roi_scope=roi.analysis_scope,creation_full_image_final=roi.full_image_final,creation_time_scope=creation_scope,coloc_records=copy.deepcopy(self.coloc_records),relation_records=copy.deepcopy(self.relation_records),contact_records=copy.deepcopy(self.contact_records),vantage_records=copy.deepcopy(self.vantage_records),stitch_records=copy.deepcopy(self.stitch_records),
@@ -5646,6 +5734,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             if 'visibility' in keyframe:
                 flags=keyframe['visibility']
                 keyframe['visibility']={str(new):flags[str(old)] for old,new in remap.items() if str(old) in flags}
+        self.saved_regions = state.get('saved_regions', ())
         for fields,pair in zip(self.roi_fields,state.get('roi',[])):
             for field,value in zip(fields,pair):field.setValue(value)
         self._roi_edit_timer.stop();self._roi_edits_changed()
@@ -5967,61 +6056,12 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             if self.width()<1150:self.agent_dock.setFloating(True)
         self.agent_dock.show_panel()
 
-    def show_workflow_guide(self):
-        from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
-        d=ImageProcessWindow(self);d._shell('使用指引',(560,580))
-        text=QtWidgets.QTextBrowser();text.setMarkdown(
-            '**1 · 先看原图**\n\n打开数据，在“显示”页选择通道，调黑白场、颜色和不透明度。显示调整不改像素。\n\n'
-            '从主页、图像库或统计页点“三维工作区”，返回上次的三维或切片布局。也可按 Ctrl+1、Ctrl+2、Ctrl+3 直接切换。\n\n'
-            '**2 · 创建对象**\n\n点“创建 / 编辑”，选表面或斑点，设置参数、ROI和时间范围 → **计算预览**。重复计算只更新一份预览。\n\n'
-            '**3 · 满意后应用**\n\n预览满意点“应用预览”；不满意继续调整或取消。可选择新建，或替换同类型、同通道、同帧的独立对象。\n\n'
-            '**4 · 管理场景**\n\n树上**勾选控制显示，选择行用于操作**。Ctrl多选、Shift连选；树下可全选、取消选择、删除和撤销上次删除。\n\n'
-            '**5 · 查看与保存**\n\n选中对象 → “查看 / 筛选统计”。更多编辑和关系分析收在“更多分析与编辑”。**Ctrl+S保存完整项目**；预览不保存。\n\n'
-            '**视图拉偏了？**\n\n按 **R 重置当前视图**，F适应窗口；每个截面右上都有“重置缩放”。\n\n'
-            '**只显示选区**\n\n在切片或正交截面点“矩形选区”再拖框，Ctrl+Alt+R 恢复完整范围。ROI、图像编辑、FLIM 遮罩和场景对象删除按操作顺序撤销或重做。快捷键为 Ctrl+Z 和 Ctrl+Y。FLIM 遮罩可在“编辑”菜单清除当前帧。\n\n'
-            '**不知道点哪里？**\n\n打开 **Agent**（Ctrl+J），问“怎么创建表面”，或让它设置参数、计算预览、应用结果。连接设置读取本机Codex模型；工具执行会有实际回执。')
-        d.content.addWidget(text,1)
-        ask=QtWidgets.QPushButton('打开 Agent');ask.clicked.connect(self.open_agent);d.footer.addWidget(ask)
-        close=QtWidgets.QPushButton('关闭');close.clicked.connect(d.accept);d.footer.addWidget(close);d._finish()
-        d.setAttribute(QtCore.Qt.WA_DeleteOnClose);d.show()
-
     def show_help(self):
-        d=QtWidgets.QDialog(self);d.setWindowTitle('维观 · 操作说明');d.resize(720,600)
-        l=QtWidgets.QVBoxLayout(d);text=QtWidgets.QTextBrowser()
-        text.setPlainText(
-            '维观 / Weiview\n\n'
-            '以提供的 23 张培训手册照片为界面与流程参考。\n'
-            '当前实现使用公开算法，不代表与 Imaris 专有算法等价。\n\n'
-            '基本操作\n打开数据 → 显示页选择通道与范围 → 创建页计算预览(F5) → 应用 → 对象页统计 / 导出。\n'
-            '普通对象创建可选当前／全部／指定时间范围；各帧独立，ROI保持原坐标，取消时不加入部分结果。\n'
-            '左键旋转、右键平移、滚轮缩放。F 适应窗口，R 重置相机。\n'
-            'Ctrl+1 三维，Ctrl+2 单层，Ctrl+3 三正交截面。切片中点击更新交叉位置。\n'
-            'Ctrl+I 图像属性，Ctrl+D 显示调整；Ctrl+S 保存，Ctrl+Alt+S 另存为。\n'
-            '文件 → 导入分析对象（工程）：选择来源对象并确认相同网格；保留来源统计，不按当前像素重新测量。\n'
-            'Ctrl+Shift+N 导航窗口：XYZ体素索引与时间定位、常用视角；定位不改写原图。\n'
-            '视图 → 旋转中心：按可见选区设置固定中心，或恢复随焦点旋转；设置时画面保持，随后拖动／惯性围绕中心旋转。\n'
-            'Ctrl+Shift+S 导出完整体数据；显示调整不会改写原始像素。\n'
-            '原始强度与显示颜色分离；数据导出保留位深。未知校准显示 px。\n\n'
-            '分析说明\nSpots：高斯峰值、可选局部背景/区域球径估计，质量预览筛选；Surfaces：阈值连通域；Cells：距离分水岭；\n'
-            'Filaments：三维骨架、强度寻路、分支编辑与物理半径；Tracks：布朗/恒速关联、候选分裂谱系与细胞标签重叠，支持观察点/连接草稿编辑。没有合并模型，分裂候选需人工核对。\n'
-            '对象页可按实例 ID 编辑、组合过滤、生成掩膜通道；统计表支持全部行、数值排序与筛选导出。\n'
-            '切片编辑支持同一 ID 两个端点之间的跨层插值，可保护其他实例、撤销并检查草稿后应用。\n'
-            '细胞组合入口支持胞质/膜输入、核和多类囊泡、已有组件导入与归属统计。组合是快照，复制组件后可独立编辑。\n'
-            'Filaments 支持胞体、多尺度候选、种子/分支/棘突头部分类、共享起点寻路及独立棘突通道/连接；投影Shift拖动可预览真正随深度变化的路径。不声称专有AutoPath等价或生物学准确率。\n'
-            '共定位不自动完成通道配准。反卷积为指定高斯 PSF 的 Richardson–Lucy。\n\n'
-            '平场校正：分析菜单选择亮场与可选暗场，计算后同步对照，再应用或导出。参考按索引匹配，单维重复需明确勾选。\n'
-            '图像处理：分析菜单提供XYZ参数、voxel／图像单位、全通道／时间与ROI，先对照再应用；原创建面板F5仍为当前帧／通道即时处理。\n'
-            '平场应用会清除旧分析，Ctrl+Z 仅恢复图像；关闭预览不替换图像。\n\n'
-            '显示优化\n最多同时显示 4 通道；大数据可降采样预览，分析始终使用完整数据。\n'
-            '拖动时降低射线采样密度，释放后恢复；斑点用 GPU 实例绘制。\n'
-            '工作线程读取和计算，OpenGL 渲染在主线程。\n\n'
-            '项目\n项目文件与同名数据、对象文件放在一起；复制整个文件组才能迁移。\n'
-            '截图是渲染图，完整数值数据请使用“导出完整体数据”。\n\n'
-            '边界\n不提供专有分类器/XTension兼容或原版IMS场景写入；追踪分裂为独立候选算法，缺少真实生物谱系准确率真值。\n'
-            '参见 docs/REFERENCE_MAP.md 与 docs/DATA_SOURCE.md。')
-        l.addWidget(text);close=QtWidgets.QPushButton('关闭');close.clicked.connect(d.accept);l.addWidget(close)
-        from weiview.app.screen_layout import fit_dialog_size
-        fit_dialog_size(d);d.exec_();d.deleteLater()
+        from weiview.app.guide import GuideDialog
+        guide = self.findChild(GuideDialog)
+        if guide is None:
+            guide = GuideDialog(self)
+        guide.show()
 
     def dragEnterEvent(self,event):
         if event.mimeData().hasUrls():event.acceptProposedAction()

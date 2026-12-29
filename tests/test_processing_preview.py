@@ -110,7 +110,8 @@ def test_resample_preserves_physical_view_catalog_and_export_metadata(host, app,
     host.resize(1080, 720)
     host.show()
     host.show_slice_plane('XZ')
-    roi = RoiState(((3, 13), (2, 12), (1, 4)), True, False, False, False)
+    bounds = ((3, 13), (2, 12), (1, 4))
+    roi = RoiState(bounds, True, False, False, False, (('Cell', bounds),))
     host.restore_roi(roi)
     host.sections.set_position((6, 7, 2))
     QtTest.QTest.qWait(35)
@@ -149,6 +150,7 @@ def test_resample_preserves_physical_view_catalog_and_export_metadata(host, app,
     mapped = indices_from_world(world_edges(roi.bounds, original.shape[-3:], original.spacing),
                                 derived.shape[-3:], derived.spacing)
     assert host.sections.display_roi == mapped and host.sections.indices == [12, 14, 4]
+    assert host.saved_regions == (('Cell', mapped),)
     viewport = canvas.viewport_state()
     assert viewport['scale'] == pytest.approx(saved_view['scale'])
     centers = [saved_view['center'][i] + (derived.spacing[axis] - original.spacing[axis]) / 2
@@ -168,6 +170,7 @@ def test_resample_preserves_physical_view_catalog_and_export_metadata(host, app,
     assert canvas.viewport_state()['scale'] == pytest.approx(saved_view['scale'])
     host.redo_action.trigger()
     assert host.dataset is derived and host.sections.display_roi == mapped
+    assert host.saved_regions == (('Cell', mapped),)
     assert host.sections.indices == [12, 14, 4] and not host.errors
 
 

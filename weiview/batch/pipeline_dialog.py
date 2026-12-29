@@ -21,7 +21,7 @@ LABELS = dict(threshold='阈值',threshold_b='B 阈值',sigma='平滑 σ（体�
               track_min_duration='最短持续帧',track_overlap_min='最小重叠',track_divisions='候选分裂',track_intensity_weight='专家强度权重（0–1）',
               track_label_source='标签来源',spot_ellipsoid='Z 椭球模型',spot_diameter_z='Z 直径（0 使用 XY）',
               spot_background_sigma='斑点背景 σ',spot_fit_method='球径估计',spot_region_threshold='区域阈值',
-              spot_quality_min='质量下限',spot_quality_max='质量上限')
+              spot_quality_min='质量下限',spot_quality_max='质量上限',allow_loops='允许骨架成环')
 ENUMS = dict(method=[('gaussian','高斯平滑'),('median','中值滤波'),('background','背景扣除'),
                     ('normalize','归一化'),('deconvolution','高斯 PSF 反卷积')],
              track_motion=[('brownian','布朗'),('constant_velocity','恒速'),('expert','专家 · 恒速 + 原始强度'),('lineage','候选谱系'),('overlap','标签重叠'),('connected_components','连通分量 · 实体重叠')],
@@ -29,7 +29,7 @@ ENUMS = dict(method=[('gaussian','高斯平滑'),('median','中值滤波'),('bac
 INTS={'min_voxels','iterations','track_gap','track_min_length','track_min_duration'}
 FIELDS = dict(process={'method','sigma','iterations'}, surface={'threshold','sigma','min_voxels','background_sigma','split_distance'},
               spots={'threshold','diameter','spot_ellipsoid','spot_diameter_z','spot_background_sigma','spot_fit_method','spot_region_threshold','spot_quality_min','spot_quality_max'},
-              cells={'threshold','seed_distance','min_voxels'},filaments={'threshold','min_voxels'},
+              cells={'threshold','seed_distance','min_voxels'},filaments={'threshold','min_voxels','allow_loops'},
               tracks={'threshold','diameter','seed_distance','min_voxels','spot_ellipsoid','spot_diameter_z','spot_background_sigma','spot_quality_min','spot_quality_max',
                       'track_distance','track_gap','track_min_length','track_motion','track_min_duration','track_overlap_min','track_divisions','track_label_source','spot_fit_method','spot_region_threshold','track_intensity_weight'},
               coloc={'threshold','threshold_b'})

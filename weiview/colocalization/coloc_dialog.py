@@ -98,7 +98,12 @@ class ColocDialog(QtWidgets.QDialog):
         self.randomizations=integer(100,10,10000);form.addRow('置换次数',self.randomizations)
         row=QtWidgets.QHBoxLayout();self.blocks=[integer(3,1,10000) for _ in range(3)]
         for axis,field in zip('XYZ',self.blocks):field.setToolTip(axis+' 方向块宽度，体素');row.addWidget(field)
-        form.addRow('块宽 XYZ / 体素',row);self.seed=QtWidgets.QLineEdit('0');form.addRow('随机种子',self.seed)
+        form.addRow('块宽 XYZ / 体素',row)
+        from weiview.colocalization.psf_blocks import PsfBlocksDialog
+        self.psf_button = QtWidgets.QPushButton('由 PSF 半高全宽换算块宽…')
+        self.psf_button.clicked.connect(lambda: PsfBlocksDialog(self).open())
+        form.addRow(self.psf_button)
+        self.seed=QtWidgets.QLineEdit('0');form.addRow('随机种子',self.seed)
         form.addRow(note('块宽应按成像分辨率设置，只影响置换检验。经验上尾 p 与“随机 r 更小的比例”分别报告，不混用名称。自动估计不适用时保留原输入。'))
         files=QtWidgets.QHBoxLayout();self.save_parameters_button=QtWidgets.QPushButton('保存参数…');self.load_parameters_button=QtWidgets.QPushButton('载入参数…')
         files.addWidget(self.save_parameters_button);files.addWidget(self.load_parameters_button);left.addLayout(files);left.addStretch()
@@ -155,7 +160,7 @@ class ColocDialog(QtWidgets.QDialog):
         for fields in self.roi_fields:
             for field in fields:field.setEnabled(self.use_roi.isChecked())
         self.quick.setEnabled(self.threshold_mode.currentData()=='auto')
-        for field in (self.randomizations,self.seed,*self.blocks):field.setEnabled(self.randomize.isChecked())
+        for field in (self.randomizations,self.seed,self.psf_button,*self.blocks):field.setEnabled(self.randomize.isChecked())
     def changed(self,*_):
         if self.loading or self.closed:return
         self.revision+=1;self.result=None;self.record=None;self.mask_binding=None;self.model.set_rows([]);self.update_fields();self.message('参数已变化，请重新计算。');self.result_info.setText('统计已失效，请重新计算；密度仅在来源和选区未改变时保留。');self.set_task_enabled(not self.host.busy)

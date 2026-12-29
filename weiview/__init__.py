@@ -1,2 +1,2 @@
-"""维观 / Weiview: volumetric imaging workstation."""
-__version__ = "0.100.20"
+"""维观科研图像与三维分析工作站。Microscopy and 3D image analysis."""
+__version__ = "0.101.0"

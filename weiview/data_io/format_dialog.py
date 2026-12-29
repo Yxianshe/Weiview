@@ -16,6 +16,15 @@ _READ_ERRORS = {
 }
 
 
+def reader_cache(parent, prefix):
+    """Keep scratch files away from image sources even on a read-only install."""
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        return tempfile.TemporaryDirectory(prefix=prefix, dir=parent)
+    except PermissionError:
+        return tempfile.TemporaryDirectory(prefix='weiview-' + prefix)
+
+
 def reader_preferences(settings):
     preferences={}
     for extension in READER_FORMATS:
@@ -289,8 +298,8 @@ class ConverterDialog(QtWidgets.QDialog):
         entry['series'].setEnabled(False); entry['backend'].setEnabled(False)
         backend=entry['backend'].currentData(); backend=backend_for(entry['path'],self._session['reader_preferences']) if backend=='auto' else backend
         try:
-            self.cache_parent.mkdir(parents=True,exist_ok=True)
-            self._cache=tempfile.TemporaryDirectory(prefix='converter-live-',dir=self.cache_parent); workdir=Path(self._cache.name)
+            self._cache = reader_cache(self.cache_parent, 'converter-live-')
+            workdir = Path(self._cache.name)
         except OSError as error:
             self._accept(dict(status='failed',records=[dict(status='failed',input_path=entry['path'],
                 series_index=None,output_path='',error='无法创建转换缓存：'+str(error))]))

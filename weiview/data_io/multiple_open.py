@@ -226,11 +226,14 @@ def open_tiff_sequence(host, paths):
 def open_windows(host, paths):
     app = QtWidgets.QApplication.instance()
     if not hasattr(app, '_weiview_data_windows'): app._weiview_data_windows = []
+    opened = []
     for path in paths:
         window = type(host)(); window.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         app._weiview_data_windows.append(window)
         window.destroyed.connect(lambda *_, w=window: app._weiview_data_windows.remove(w) if w in app._weiview_data_windows else None)
         window.adapt_to_screen(); window.show(); window.load_path(path)
+        opened.append(window)
+    return opened
 
 
 def activate_volume(host, entry, dataset, *, restore_flim=True, keep_current=True, saved_scene=None, prepared_scalar=None):

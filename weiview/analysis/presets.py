@@ -19,7 +19,7 @@ _DEFAULTS = {
     "spots": dict(diameter=5, threshold=None,spot_diameter_z=0,spot_ellipsoid=False,spot_background_sigma=0,spot_fit_method='nominal',
                   spot_region_threshold=500,spot_quality_min=-1e12,spot_quality_max=1e12),
     "cells": dict(seed_distance=5, min_voxels=20),
-    "filaments": dict(min_voxels=20),
+    "filaments": dict(min_voxels=20, allow_loops=True),
     "coloc": {},
     "process": dict(sigma=1, iterations=10),
     "tracks": dict(diameter=5, threshold=None, track_gap=0,
@@ -76,6 +76,10 @@ def _params(kind, values):
             raise ValueError(f"params.{field} is required for {kind}")
     for field, value in params.items():
         label = f"params.{field}"
+        if field == 'allow_loops' and kind == 'filaments':
+            if type(value) is not bool:
+                raise ValueError('allow_loops must be boolean')
+            continue
         if field=='measure_morphology':
             if kind not in ('surface','cells') or type(value) is not bool:raise ValueError('measure_morphology must be boolean and requires surface/cells')
             continue

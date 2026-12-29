@@ -17,6 +17,7 @@ from weiview.scene.graph_selection import GraphSelectionIndex
 from weiview.tracking.tracking_graph import delete_observations, normalize_tracks
 from weiview.tracking.tracking_rendering import make_tracks_actor
 from weiview.app.theme import TOKENS, theme_events
+from weiview.measurements.vantage_workflow import field_title
 
 
 def _integer(value):
@@ -403,6 +404,9 @@ class VantageObjects(QtWidgets.QWidget):
         camera = view.renderer.GetActiveCamera()
         camera.SetPosition(1, -1, .8)
         camera.SetViewUp(0, 0, 1)
+        self._grid_view = False
+        self._alternate_camera = dict(view.camera_state(), position=(0., 0., 1.),
+                                      up=(0., 1., 0.), parallel=True)
         return view
 
     def sizeHint(self):
@@ -535,8 +539,9 @@ class VantageObjects(QtWidgets.QWidget):
         self.displayed_count = len(prepared)
         names = dict(xyz='原位 XYZ', gallery='实例画廊', time='时间排列', scatter='统计散点')
         title = names[layout]
+        kinds = {row.get('_v_kind') for row in rows if isinstance(row, dict)}
         if layout == 'scatter':
-            title += ' · ' + ' / '.join(fields)
+            title += ' · ' + ' / '.join(field_title(key, kinds) for key in fields)
         if layout == 'time':
             title += ' · T+1（保留实际间隔）'
         self.title.setText(title)
@@ -550,7 +555,8 @@ class VantageObjects(QtWidgets.QWidget):
         if not self.total_count:
             message += ' · 请选择对象来源'
         if color or size:
-            message += ' · ' + '，'.join(v for v in (f'颜色 {color}' if color else '', f'大小 {size}' if size else '') if v)
+            message += ' · ' + '，'.join(f'{label} {field_title(key, kinds)}'
+                                            for label, key in (('颜色', color), ('大小', size)) if key)
         self.status.setText(message)
         details = ['完整统计由主流程保留；显示变换不改原数据。',
                    '颜色：viridis 全输入有限值范围；缺失灰色。大小：0.5–2 倍；缺失原尺寸。']
@@ -558,6 +564,13 @@ class VantageObjects(QtWidgets.QWidget):
             details.extend(sorted(errors))
         self.status.setToolTip('\n'.join(details))
         self.fit_button.setEnabled(bool(prepared))
+        # 排列视图首次正对网格，随后保留两组视图各自的旋转和投影方式。
+        grid_view = layout in ('gallery', 'time')
+        if grid_view != self._grid_view:
+            previous = self.view.camera_state()
+            self.view.restore_camera(self._alternate_camera)
+            self._alternate_camera = previous
+            self._grid_view = grid_view
         self.fit()
         if self.isVisible() and not self.view.initialized:
             self.view.initialize()

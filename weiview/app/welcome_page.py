@@ -7,7 +7,7 @@ from weiview.app.widgets import icon, note
 
 class WelcomePage(QtWidgets.QWidget):
     def __init__(self, *, on_open, on_folder, on_project, on_sample, on_help,
-                 parent=None):
+                 gallery, shortcuts, library, parent=None):
         super().__init__(parent)
         self.setObjectName('WelcomePage')
         self.setAccessibleName('维观主页')
@@ -43,24 +43,25 @@ class WelcomePage(QtWidgets.QWidget):
         mark.setPixmap(app_icon().pixmap(64, 64))
         mark.setFixedSize(64, 64)
         brand.addWidget(mark)
-        eyebrow = self._text('三维图像工作站', muted=True)
+        eyebrow = self._text('科研图像与三维分析工作站', muted=True)
         eyebrow.setProperty('eyebrow', True)
         brand.addWidget(eyebrow, 1)
         hero_layout.addLayout(brand)
         title = self._text('维观 · Weiview')
         title.setObjectName('WelcomeTitle')
         hero_layout.addWidget(title)
-        subtitle = self._text('导入体数据，在三维视图中观察，围绕对象开展分析。', muted=True)
+        subtitle = self._text('查看显微切片和三维结构，配对 FLIM 强度与寿命，测量并导出分析结果。', muted=True)
         subtitle.setProperty('pageSubtitle', True)
         hero_layout.addWidget(subtitle)
 
-        self.open_button = self._button('打开体数据', 'box', on_open, primary=True)
-        self.folder_button = self._button('导入切片文件夹', 'folder-open', on_folder,
-                                          primary=True)
+        self.open_button = self._button('打开图像或体数据', 'folder-open', on_open, primary=True)
+        self.folder_button = self._button('导入切片文件夹', 'layers', on_folder)
         self.project_button = self._button('打开工程', 'layers', on_project)
         self.sample_button = self._button('加载快速示例', 'play', on_sample)
-        self._actions = (self.open_button, self.folder_button,
-                         self.project_button, self.sample_button)
+        self.library_button = self._button('图像库与最近打开', 'layout-grid', library.trigger)
+        self.gallery_button = self._button('科研画廊', 'palette', gallery.trigger)
+        self._actions = (self.open_button, self.folder_button, self.project_button,
+                         self.library_button, self.sample_button, self.gallery_button)
         self._action_grid = QtWidgets.QGridLayout()
         self._action_grid.setSpacing(10)
         hero_layout.addLayout(self._action_grid)
@@ -68,14 +69,17 @@ class WelcomePage(QtWidgets.QWidget):
         formats.setProperty('small', True)
         hero_layout.addWidget(formats)
         layout.addWidget(hero)
+        self.recent_panel = QtWidgets.QWidget()
+        self.recent_panel.hide()
+        layout.addWidget(self.recent_panel)
 
         self._steps = []
         self._step_grid = QtWidgets.QGridLayout()
         self._step_grid.setSpacing(12)
         for number, heading, description in (
-            ('01', '导入', '打开体数据或切片文件夹，确认体素尺寸与通道。'),
-            ('02', '观察', '结合三维视图与正交切片，调整显示范围。'),
-            ('03', '分析', '创建或应用对象，查看统计并导出结果。'),
+            ('01', '观察与选区', 'Ctrl+2 查看切片，Ctrl+Shift+R 框选区域。'),
+            ('02', '处理与重建', 'Ctrl+Alt+P 打开图像处理。在三维工作区创建并编辑对象。'),
+            ('03', '统计与导出', 'Ctrl+4 查看对象统计。Ctrl+Shift+E 导出当前视图和标定信息。'),
         ):
             card = QtWidgets.QFrame()
             card.setObjectName('WelcomeStep')
@@ -97,6 +101,9 @@ class WelcomePage(QtWidgets.QWidget):
         self.help_button = self._button('操作指南', 'circle-help', on_help,
                                         welcome_action=False)
         footer.addWidget(self.help_button)
+        self.shortcuts_button = self._button('快捷工具  ' + shortcuts.shortcut().toString(),
+                                             'settings-2', shortcuts.trigger, welcome_action=False)
+        footer.addWidget(self.shortcuts_button)
         footer.addStretch()
         layout.addLayout(footer)
         self._narrow = None
@@ -105,6 +112,45 @@ class WelcomePage(QtWidgets.QWidget):
         self._scroll.viewport().installEventFilter(self)
         for first, second in zip(self._actions, (*self._actions[1:], self.help_button)):
             QtWidgets.QWidget.setTabOrder(first, second)
+
+    def bind_recents(self, browser):
+        """Share cached thumbnails, keeping search and selection local to each view."""
+        from weiview.library.arena_views import LibraryDelegate
+
+        layout = QtWidgets.QVBoxLayout(self.recent_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        title = self._text('最近打开 · 双击或按 Enter 继续')
+        layout.addWidget(title)
+        view = self.recents = QtWidgets.QListView()
+        view.setAccessibleName('最近打开')
+        view.setViewMode(view.IconMode)
+        view.setMovement(view.Static)
+        view.setWrapping(False)
+        view.setResizeMode(view.Adjust)
+        view.setUniformItemSizes(True)
+        view.setGridSize(QtCore.QSize(176, 136))
+        view.setFixedHeight(156)
+        view.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        view.setHorizontalScrollMode(view.ScrollPerPixel)
+        view.setStyleSheet(browser.recent_list.styleSheet())
+        view.setItemDelegate(LibraryDelegate(view, recent=True))
+        model = browser.recent_list.model()
+        view.setModel(model)
+        layout.addWidget(view)
+
+        def resume(index):
+            title.setText(browser.open_history_row(index.row()) or '最近打开 · 双击或按 Enter 继续')
+
+        view.activated.connect(resume)
+        model.modelReset.connect(self._sync_recents)
+        model.rowsInserted.connect(self._sync_recents)
+        model.rowsRemoved.connect(self._sync_recents)
+        self._sync_recents()
+
+    @QtCore.pyqtSlot()
+    def _sync_recents(self):
+        # The library may outlive the page when a window closes.
+        self.recent_panel.setVisible(self.recents.model().rowCount() > 0)
 
     @staticmethod
     def _text(text, *, muted=False):
@@ -137,7 +183,7 @@ class WelcomePage(QtWidgets.QWidget):
             return
         self._narrow = narrow
         for grid, widgets, columns in (
-            (self._action_grid, self._actions, 1 if narrow else 2),
+            (self._action_grid, self._actions, 1 if narrow else 3),
             (self._step_grid, self._steps, 1 if narrow else 3),
         ):
             for widget in widgets:

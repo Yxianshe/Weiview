@@ -1,4 +1,4 @@
-"""荧析 · FluorAI light and Catppuccin Mocha, adapted to native Qt5 controls.
+"""维观主题。Graphite, Fluent light and legacy Mocha for native Qt controls.
 
 UI surfaces are independent from scientific channel colors and rendering.
 """
@@ -28,10 +28,22 @@ _DARK = dict(_LIGHT,window='#1e1e2e',shell='#181825',panel='#313244',canvas='#11
     science_interaction='#89dceb',selection_border='#585b70',command_border='#585b70',
     scrollbar='#585b70',workflow_background='#303851',workflow_text='#cdd6f4',workflow_border='#585b70',
     image_border='#313244',image_toolbar='#181825',image_text='#cdd6f4',image_hint='#a6adc8')
-THEME_OPTIONS={'fluent-light':'荧析浅色 · Fluent 2','mocha-dark':'荧析暗色 · Catppuccin Mocha'}
-THEME_TOKENS={'fluent-light':_LIGHT,'mocha-dark':_DARK}
-_active_theme='mocha-dark'
-TOKENS=dict(_DARK)
+_GRAPHITE = dict(
+    _DARK, window='#181c25', shell='#11151e', panel='#222936', canvas='#0c1018',
+    field='#141a24', border='#343d4d', border_high='#475367', button_border='#475367',
+    editor_border='#536075', text='#edf2fa', muted='#afbbcf', disabled='#8491a5',
+    accent='#87baff', accent_hover='#abceff', accent_soft='#203e63', brand='#87baff',
+    selection_border='#527cbc', command_border='#517fbe', hover='#314057', radius=4,
+    scrollbar='#536075', workflow_background='#203e63', workflow_text='#e2edff',
+    workflow_border='#517fbe', image_border='#343d4d', image_toolbar='#141a24',
+    image_text='#edf2fa', image_hint='#afbbcf', on_accent='#0a192e',
+)
+DEFAULT_THEME = 'graphite'
+THEME_OPTIONS = {'graphite': '维观深色 · Graphite', 'fluent-light': '浅色 · Fluent 2',
+                 'mocha-dark': '经典深色 · Catppuccin Mocha'}
+THEME_TOKENS = {'graphite': _GRAPHITE, 'fluent-light': _LIGHT, 'mocha-dark': _DARK}
+_active_theme = DEFAULT_THEME
+TOKENS = dict(THEME_TOKENS[DEFAULT_THEME])
 
 
 def current_theme():return _active_theme
@@ -39,8 +51,9 @@ def current_theme():return _active_theme
 
 def saved_theme(settings=None):
     from PyQt5 import QtCore
-    value=(settings if settings is not None else QtCore.QSettings('Weiview','Weiview')).value('appearance/theme','mocha-dark')
-    return value if value in THEME_OPTIONS else 'mocha-dark'
+    prefs = settings if settings is not None else QtCore.QSettings('Weiview','Weiview')
+    value = prefs.value('appearance/theme', DEFAULT_THEME)
+    return value if value in THEME_OPTIONS else DEFAULT_THEME
 
 
 def theme_events():
@@ -54,7 +67,7 @@ def theme_events():
 
 _resource = (Path(__file__).parents[1]/'icons').as_posix()
 def build_style():
-    resource=_resource+('/dark' if current_theme()=='mocha-dark' else '')
+    resource=_resource+('/dark' if current_theme() != 'fluent-light' else '')
     return f"""
 QWidget {{ background:{TOKENS['window']}; color:{TOKENS['text']}; font-family:'{FONT_FAMILY}','Segoe UI'; font-size:{FONT_PT}pt; }}
 QMainWindow,QDialog,QMessageBox {{ background:{TOKENS['window']}; }}
@@ -65,7 +78,7 @@ QMenuBar::item:selected,QMenu::item:selected {{background:{TOKENS['accent_soft']
 QMenu {{background:{TOKENS['field']};border:1px solid {TOKENS['border']};border-radius:5px;padding:5px;}}
 QMenu::item:disabled {{color:{TOKENS['disabled']};}}
 QMenu::item {{padding:6px 24px 6px 10px;border-radius:4px;}}
-QToolBar {{background:{TOKENS['shell']};border:0;border-bottom:1px solid {TOKENS['border']};spacing:3px;padding:5px 7px;}}
+QToolBar {{background:{TOKENS['shell']};border:0;border-bottom:1px solid {TOKENS['border']};spacing:2px;padding:5px 6px;}}
 QToolBar::separator {{background:{TOKENS['border']};width:1px;margin:8px;}}
 QToolBar QWidget {{background:transparent;}}
 QToolButton {{background:transparent;border:1px solid {TOKENS['button_border']};border-radius:5px;padding:5px;color:{TOKENS['text']};}}
@@ -144,7 +157,7 @@ QProgressBar {{background:{TOKENS['border']};border:0;max-height:4px;}}
 QProgressBar::chunk {{background:{TOKENS['accent']};}}
 QStatusBar {{background:{TOKENS['shell']};color:{TOKENS['muted']};border-top:1px solid {TOKENS['border']};}}
 QToolTip {{background:{TOKENS['field']};color:{TOKENS['text']};border:1px solid {TOKENS['border_high']};padding:6px;border-radius:5px;}}
-QFrame#DialogHeader {{background:{TOKENS['shell']};border:1px solid {TOKENS['border']};border-radius:8px;}}
+QFrame#DialogHeader {{background:{TOKENS['shell']};border:0;border-bottom:1px solid {TOKENS['border']};}}
 QFrame#DialogHeader QWidget {{background:transparent;}}
 QLabel[dialogTitle="true"] {{font-size:13pt;font-weight:600;color:{TOKENS['text']};}}
 QLabel[workflowStep="true"] {{background:{TOKENS['canvas']};color:{TOKENS['muted']};border:1px solid {TOKENS['border']};border-radius:4px;padding:6px 12px;}}
@@ -154,7 +167,7 @@ QFrame#ImageToolbar {{background:{TOKENS['image_toolbar']};border:0;border-radiu
 QFrame#ImageToolbar QLabel {{color:{TOKENS['image_text']};background:transparent;}}
 QGraphicsView {{border:0;}}
 QLabel#ImageHint {{color:{TOKENS['image_hint']};background:transparent;padding:2px 4px;}}
-QFrame#DialogActions {{background:{TOKENS['shell']};border:1px solid {TOKENS['border']};border-radius:7px;}}
+QFrame#DialogActions {{background:{TOKENS['shell']};border:0;border-top:1px solid {TOKENS['border']};}}
 QFrame#DialogActions QLabel {{background:transparent;color:{TOKENS['muted']};}}
 QPushButton[compact="true"] {{padding:3px;min-height:21px;min-width:23px;background:{TOKENS['shell']};}}
 QToolButton[disclosure="true"] {{text-align:left;padding:3px 0;color:{TOKENS['muted']};}}
@@ -169,30 +182,33 @@ QFrame#SettingsCard QPushButton[role="primary"] {{background:{TOKENS['accent']};
 QFrame#SettingsCard QPushButton[role="primary"]:hover {{background:{TOKENS['accent_hover']};}}
 QFrame#SettingsCard QPushButton[role="primary"]:disabled {{background:{TOKENS['shell']};color:{TOKENS['disabled']};border-color:{TOKENS['border']};}}
 /* Workbench hierarchy: shared surfaces, independent scientific data colors. */
-QFrame#PageHeader,QFrame#WelcomeHero {{background:{TOKENS['shell']};border:1px solid {TOKENS['border_high']};border-radius:12px;}}
+QFrame#PageHeader,QFrame#WelcomeHero {{background:{TOKENS['shell']};border-bottom:1px solid {TOKENS['border']};}}
 QFrame#PageHeader QLabel,QFrame#WelcomeHero QLabel,QFrame#WelcomeStep QLabel {{background:transparent;}}
 QLabel[pageTitle="true"] {{font-size:20pt;font-weight:600;color:{TOKENS['text']};}}
 QLabel[pageSubtitle="true"] {{color:{TOKENS['muted']};font-size:10pt;}}
 QLabel[eyebrow="true"] {{color:{TOKENS['brand']};font-size:9pt;font-weight:600;letter-spacing:1px;}}
 QLabel[cardTitle="true"] {{font-size:12pt;font-weight:600;color:{TOKENS['text']};}}
-QFrame#PageCard,QFrame#WelcomeStep {{background:{TOKENS['panel']};border:1px solid {TOKENS['border_high']};border-radius:10px;}}
+QFrame#PageCard,QFrame#WelcomeStep {{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-radius:4px;}}
 QFrame#PageToolbar {{background:{TOKENS['shell']};border:1px solid {TOKENS['border']};border-radius:8px;}}
 QFrame#PageToolbar QLabel {{background:transparent;}}
 QWidget#WelcomePage {{background:{TOKENS['window']};}}
-QLabel#WelcomeTitle {{font-size:34pt;font-weight:600;letter-spacing:3px;}}
+QLabel#WelcomeTitle {{font-size:26pt;font-weight:600;}}
+QPushButton[galleryLink="true"] {{text-align:left;min-height:34px;}}
 QLabel[stepNumber="true"] {{color:{TOKENS['accent']};font-weight:600;font-size:11pt;}}
 QPushButton[welcomeAction="true"] {{min-height:40px;padding:0 16px;border-radius:7px;}}
 QPushButton#brandHeader {{background:{TOKENS['shell']};border:1px solid {TOKENS['border']};border-radius:8px;padding:0 8px;font-size:11pt;font-weight:600;}}
 QPushButton#brandHeader:hover {{background:{TOKENS['hover']};border-color:{TOKENS['button_border']};}}
 QPushButton#brandHeader:checked {{background:{TOKENS['accent_soft']};border-color:{TOKENS['command_border']};}}
-QToolButton#CommandButton,QToolButton#EditCommandButton {{border-radius:7px;padding:5px 4px;}}
-QToolButton#CommandButton[navigation="true"] {{background:{TOKENS['panel']};font-weight:600;}}
-QToolButton#CommandButton[navigation="true"]:checked {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};border-color:{TOKENS['accent']};}}
+QToolButton#CommandButton,QToolButton#EditCommandButton {{border:1px solid transparent;border-radius:4px;padding:3px;}}
+QToolButton#CommandButton:hover,QToolButton#EditCommandButton:hover {{background:{TOKENS['hover']};}}
+QToolButton#CommandButton:focus,QToolButton#EditCommandButton:focus {{border-color:{TOKENS['accent']};}}
+QToolButton#CommandButton[navigation="true"] {{font-weight:600;}}
+QToolButton#CommandButton[navigation="true"]:checked {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};border-bottom:2px solid {TOKENS['accent']};}}
 QTabWidget#InspectorTabs QTabBar::tab,QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:6px 12px;margin:2px;border-radius:5px;}}
 QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:4px 12px;}}
 QTabWidget#InspectorTabs QTabBar::tab:selected {{background:{TOKENS['accent_soft']};font-weight:600;}}
 QWidget#ScenePanel QLabel[heading="true"] {{border-left:3px solid {TOKENS['brand']};font-size:10pt;}}
-QFrame#SettingsCard {{border-radius:8px;}}
+QFrame#SettingsCard {{border-radius:4px;}}
 QWidget#DatasetHeader {{background:{TOKENS['shell']};border-bottom:1px solid {TOKENS['border_high']};}}
 QLabel#DatasetHeading {{border:0;padding:9px 12px;font-size:10pt;}}
 QWidget#TimelineBar {{background:{TOKENS['shell']};border-top:1px solid {TOKENS['border']};}}

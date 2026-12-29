@@ -48,7 +48,7 @@ class ResponsiveCommandBar(QtWidgets.QToolBar):
         for button in self._commands:
             show_label=button in labeled
             button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon if show_label else QtCore.Qt.ToolButtonIconOnly)
-            button.setMinimumSize(48 if show_label else 36,36)
+            button.setMinimumSize(48 if show_label else 32,36)
         self.layout().invalidate()
 
     def _fit_commands(self):

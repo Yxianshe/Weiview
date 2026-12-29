@@ -84,12 +84,31 @@ def _filament_field_rows(result,level):
     return spine_rows(sample)
 
 
-def available_fields(objects,*,filament_level='filament'):
+def field_title(key, kinds):
+    """说明轨迹的物理量，统计表和参数仍用原字段名。"""
+    if key == '_v_timepoint':
+        return '时间 T（从 1 开始）'
+    if kinds == {'tracks'}:
+        return {
+            'distance': '轨迹路程',
+            'displacement': '起点位移',
+            'length': '轨迹观测数',
+            'displacement_x': '位移 X',
+            'displacement_y': '位移 Y',
+            'displacement_z': '位移 Z',
+        }.get(key, key)
+    return key
+
+
+def available_fields(objects, *, filament_level='filament', level='instances'):
     _validate_filament_level(filament_level)
     keys=[]
+    has_frame = False
     for obj in objects:
         result=obj['result'];filament=obj.get('kind')=='filaments'
         rows=_filament_field_rows(result,filament_level) if filament else result.get('rows',[])
+        if level == 'instances' and rows and (obj.get('kind') == 'tracks' or obj.get('frame', -1) >= 0):
+            has_frame = True
         summaries=result.get('summary',[]) if not filament or filament_level=='filament' else []
         for row in chain(rows,summaries):
             for key,value in row.items():
@@ -97,6 +116,8 @@ def available_fields(objects,*,filament_level='filament'):
         if obj.get('kind')=='tracks' and result.get('rows'):
             for key in ('displacement_x','displacement_y','displacement_z','elapsed_frames'):
                 if key not in keys:keys.append(key)
+    if has_frame:
+        keys.append('_v_timepoint')
     return keys
 
 
@@ -129,6 +150,8 @@ def build_catalog(objects,selected=None,*,level='instances',filament_level='fila
             actual_level='track' if level=='tracks' else 'observation' if tracking else filament_level if typed else 'instance'
             row.update(_v_source=index,_v_id=int(ident),_v_level=actual_level,_v_group=group,_v_name=obj['name'],_v_frame=frame,
                 _v_kind=obj['kind'],_v_unit=unit,_v_key=f'{obj.get("scene_uid",obj["id"])}|{actual_level}|{ident}|{frame}')
+            if frame is not None and frame >= 0:
+                row['_v_timepoint'] = int(frame) + 1
             rows.append(row)
     check(cancel);return rows
 

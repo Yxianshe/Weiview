@@ -1,11 +1,14 @@
-"""Vantage's read-only QtAgg view; display sampling never changes statistics."""
+"""Vantage 统计图与出版绘制 / read-only QtAgg views and print rendering."""
+from copy import deepcopy
 from numbers import Integral, Real
 from pathlib import Path
 import unicodedata
 
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
+from matplotlib import rc_context
 from matplotlib.backend_bases import MouseButton
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
@@ -17,6 +20,7 @@ from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 
 from weiview.app.theme import FONT_FAMILY, TOKENS, theme_events
+from weiview.measurements.vantage_workflow import field_title
 
 
 _MODES = {'histogram', 'box', 'scatter', 'time', 'scatter3d'}
@@ -27,6 +31,7 @@ _LENGTH = {'x', 'y', 'z', 'radius', 'diameter', 'length', 'distance', 'displacem
            'step_distance', 'mean_radius', 'min_radius', 'max_radius'}
 _VOLUME = {'volume', 'tube_volume'}
 _SERIES = ('#21918c', '#3b528b', '#b5de2b', '#440154', '#5ec962', '#31688e')
+_PAPER = dict(text='#161b22', panel='#ffffff', muted='#344150', border_high='#88939e')
 
 
 def _number(value):
@@ -48,11 +53,11 @@ def _label(key, unit, kinds=()):
         return ''
     if key == 'elapsed_frames':
         return 'elapsed_frames（帧）'
-    display={'displacement_x':'位移 X','displacement_y':'位移 Y','displacement_z':'位移 Z'}.get(key,str(key))
+    display = field_title(key, kinds)
     if key == 'length':
         if kinds == {'tracks'}:
-            return 'length (观测数)'
-        if kinds != {'filament'}:
+            return display
+        if kinds not in ({'filament'}, {'filaments'}):
             return 'length (含义未确认)'
     if not unit:
         return display
@@ -64,7 +69,7 @@ def _label(key, unit, kinds=()):
         return f'{key} ({unit}²)'
     if key == 'speed':
         return f'{key} ({unit}/帧)'
-    return str(key)
+    return display
 
 
 def _wrap_label(label, width):
@@ -85,6 +90,40 @@ def _groups(rows, indices):
         name = str(rows[i].get('_v_group') or '未分组')
         groups.setdefault(name, []).append(i)
     return groups
+
+
+def _style_text(figure, palette, size):
+    for text in figure.findobj(Text):
+        text.set_fontfamily(FONT_FAMILY)
+        text.set_color(palette['text'])
+        if text is not figure.axes[0].title and text.get_gid() != 'vantage-title':
+            text.set_fontsize(size)
+
+
+def _style_chart(figure, palette, size):
+    """只变更轴、文字和底色，保留数据系列、色阶和中位线。"""
+    figure.set_facecolor(palette['panel'])
+    for axes in figure.axes:
+        axes.set_facecolor(palette['panel'])
+        axes.tick_params(colors=palette['muted'], labelsize=size)
+        for spine in axes.spines.values():
+            spine.set_color(palette['border_high'])
+        if hasattr(axes, 'zaxis'):
+            for axis in (axes.xaxis, axes.yaxis, axes.zaxis):
+                axis.set_pane_color(figure.get_facecolor())
+                axis._axinfo['grid']['color'] = palette['border_high']
+                axis.line.set_color(palette['border_high'])
+        legend = axes.get_legend()
+        if legend:
+            legend.get_frame().set_facecolor(palette['panel'])
+            legend.get_frame().set_edgecolor(palette['border_high'])
+            for text in legend.get_texts():
+                text.set_text(_wrap_label(text.get_text().replace('\n', ''), 32))
+        for line in axes.lines:
+            if (line.get_gid() or '').startswith('vantage-box-outline-'):
+                line.set_color(palette['text'])
+                line.set_markeredgecolor(palette['text'])
+    _style_text(figure, palette, size)
 
 
 class VantagePlot(QtWidgets.QWidget):
@@ -123,7 +162,6 @@ class VantagePlot(QtWidgets.QWidget):
         self._mode = mode
         self._kinds = set()
         self._axis_labels = {}
-        self._box_lines = []
         self._external_x_label = None
         self._group_ticklabels = ()
         self.canvas.setToolTip('')
@@ -180,7 +218,7 @@ class VantagePlot(QtWidgets.QWidget):
         if self._group_ticklabels:
             self.axes.set_xticklabels([_wrap_label(name, 16 if compact else 24)
                                        for name in self._group_ticklabels])
-        self._style_text()
+        _style_text(self.figure, TOKENS, 8 if compact else 9)
         if self._mode == 'scatter3d' and len(self.figure.axes) > 1:
             # Intensity ticks may need much more room than normalized values.
             # Measure the actual label/ticks at this DPI, rather than reserving
@@ -251,6 +289,7 @@ class VantagePlot(QtWidgets.QWidget):
                     self.axes.hist(columns[x][members], bins=edges, label=group, alpha=.72,
                                    color=_SERIES[n % len(_SERIES)], edgecolor='none')
                 self._labels(x=_label(x, unit, self._kinds), y='数量')
+                self.axes.yaxis.set_major_locator(MaxNLocator(integer=True))
                 self.axes.legend()
             elif mode == 'box':
                 groups = _groups(rows, indices)
@@ -265,7 +304,8 @@ class VantagePlot(QtWidgets.QWidget):
                     line.set_gid('vantage-median')
                     line.set_color('#d48b00')
                 # Neutral box outlines are appearance; group fill and medians are data.
-                self._box_lines = box['whiskers'] + box['caps'] + box['fliers']
+                for index, line in enumerate(box['whiskers'] + box['caps'] + box['fliers']):
+                    line.set_gid(f'vantage-box-outline-{index}')
                 self._labels(x='来源分组', y=_label(x, unit, self._kinds))
             elif mode == 'time':
                 self._time(rows, indices, columns[x], columns[y])
@@ -426,42 +466,41 @@ class VantagePlot(QtWidgets.QWidget):
         if distance[nearest] <= (8*self.canvas.device_pixel_ratio)**2:
             self.pointPicked.emit(int(self.displayed_indices[nearest]))
 
-    def _style_text(self):
-        for text in self.figure.findobj(Text):
-            text.set_fontfamily(FONT_FAMILY)
-            text.set_color(TOKENS['text'])
-            if text is not self.axes.title and text.get_gid() != 'vantage-title':
-                text.set_fontsize(8 if self.width() < 560 else 9)
-
     def refresh_theme(self):
         """Restyle existing artists even while hidden; never rebuild scientific data."""
-        self.figure.set_facecolor(TOKENS['panel'])
-        for axes in self.figure.axes:
-            axes.set_facecolor(TOKENS['panel'])
-            axes.tick_params(colors=TOKENS['muted'], labelsize=8 if self.width() < 560 else 9)
-            for spine in axes.spines.values():
-                spine.set_color(TOKENS['border_high'])
-            if hasattr(axes, 'zaxis'):
-                for axis in (axes.xaxis, axes.yaxis, axes.zaxis):
-                    axis.set_pane_color((*self.figure.get_facecolor()[:3], 1.))
-                    axis._axinfo['grid']['color'] = TOKENS['border_high']
-                    axis.line.set_color(TOKENS['border_high'])
-            legend = axes.get_legend()
-            if legend:
-                legend.get_frame().set_facecolor(TOKENS['panel'])
-                legend.get_frame().set_edgecolor(TOKENS['border_high'])
-                for text in legend.get_texts():
-                    text.set_text(_wrap_label(text.get_text().replace('\n', ''), 32))
-        if self._mode == 'box':
-            for line in self._box_lines:
-                line.set_color(TOKENS['text'])
-                line.set_markeredgecolor(TOKENS['text'])
-        self._style_text()
+        _style_chart(self.figure, TOKENS, 8 if self.width() < 560 else 9)
         self.canvas.draw_idle()
 
-    def save_to(self, path):
-        """Export PNG/SVG at 300 dpi; do not create a file dialog or emit picks."""
+    def _paper_figure(self, width, height, transparent=False):
+        """复制当前图元和相机，在独立画布上重排，保持主视图和点选索引不变。"""
+        figure = deepcopy(self.figure)
+        FigureCanvasAgg(figure)
+        dpi = min(width / 6, height / 4)
+        figure.set_dpi(dpi)
+        # Agg 将边界向下取整，避免除乘舍入导致丢失一列像素。
+        figure.set_size_inches(np.nextafter(np.array([width, height]) / dpi, np.inf), forward=False)
+        _style_chart(figure, _PAPER, 9)
+        if transparent:
+            figure.patch.set_alpha(0)
+            for axes in figure.axes:
+                axes.patch.set_alpha(0)
+        return figure
+
+    def paper_pixels(self, width, height, transparent=False):
+        """按目标像素重新绘制，返回连续 H×W×3/4 uint8 数组。"""
+        canvas = self._paper_figure(width, height, transparent).canvas
+        canvas.draw()
+        return np.asarray(canvas.buffer_rgba())[..., :4 if transparent else 3].copy()
+
+    def save_to(self, path, *, paper=False):
+        """保存印刷用白底矢量图，或按原屏幕主题保存 PNG / SVG。"""
         path = Path(path)
+        if paper:
+            if path.suffix.lower() not in ('.svg', '.pdf'):
+                raise ValueError('请使用 SVG 或 PDF 格式。')
+            with rc_context({'pdf.fonttype': 42, 'svg.fonttype': 'none'}):
+                self._paper_figure(1800, 1200).savefig(path, dpi=300, facecolor='white')
+            return
         if path.suffix.lower() not in ('.png', '.svg'):
             raise ValueError('VantagePlot supports PNG and SVG export')
         self.refresh_theme()

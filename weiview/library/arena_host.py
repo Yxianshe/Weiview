@@ -6,6 +6,55 @@ from PyQt5 import QtCore
 from weiview.library.arena_display import display_thumbnail
 
 
+def open_project_plot(host, path):
+    """图像库直接打开项目统计，已有工作区不会被另一份项目替换。"""
+    from weiview.data_io.multiple_open import open_windows
+
+    if host.busy or host._window_closed:
+        return
+    project = Path(path).resolve()
+    if host.project_path and Path(host.project_path).resolve() == project:
+        _plot_current_project(host)
+        return
+    if host.dataset is None:
+        window = host
+        window.request_open_project(path)
+    else:
+        window, = open_windows(host, [path])
+
+    def after_open(result, error, cancelled):
+        if error or cancelled or window._window_closed or not window.project_path:
+            return
+        if Path(window.project_path).resolve() == project:
+            _plot_current_project(window)
+
+    # 主窗口已先连接工程恢复，只有成功恢复的这一次读操作可以启动图表。
+    if window.open_operation is not None:
+        window.open_operation.finished.connect(after_open)
+
+
+def _plot_current_project(window):
+    """使用当前分析结果初始化图表，已有图表保留用户选择。"""
+    from weiview.measurements.vantage_workflow import eligible
+
+    if window.vantage_dialog and not window.vantage_dialog.closed:
+        window.open_vantage()
+        return
+    objects = [obj for obj in window.objects if eligible(obj) and obj['result'].get('rows')]
+    if not objects:
+        if window.vantage_records:
+            window.open_vantage(window.vantage_records[-1])
+        else:
+            window.error('当前体积没有可绘图的分析结果，请先创建斑点、表面、细胞、丝状体或轨迹。')
+        return
+    selected = window.selected_object()
+    source = next((obj for obj in objects if obj is selected), objects[0])
+    window.open_vantage()
+    dialog = window.vantage_dialog
+    dialog.select_sources([i for i, obj in enumerate(dialog.host_sources) if obj is source])
+    dialog.compute()
+
+
 def recent_thumbnail(dataset, channels, frame, *, scalar_rgba=None):
     """缩略图不可用时，最近打开仍可保存源路径和显示参数。"""
     try:

@@ -75,12 +75,15 @@ def open_resample(host):
             from weiview.scene.roi_box_core import indices_from_world, world_edges
             previous=host.edit_history.image_state()
             image=previous.image
-            faces=world_edges(previous.roi.bounds,dataset.shape[-3:],dataset.spacing)
-            bounds=indices_from_world(faces,derived.shape[-3:],derived.spacing)
+            def remap(region):
+                faces = world_edges(region, dataset.shape[-3:], dataset.spacing)
+                return indices_from_world(faces, derived.shape[-3:], derived.spacing)
+            bounds = remap(previous.roi.bounds)
+            regions = tuple((name, remap(region)) for name, region in previous.roi.saved_regions)
             workspace=_resampled_view(dataset,derived,previous.workspace)
             dialog.accept()
             if not host.replace_workspace_image(derived,host.channels,frame=image.frame,channel=image.channel):return
-            host.restore_roi(replace(previous.roi,bounds=bounds))
+            host.restore_roi(replace(previous.roi, bounds=bounds, saved_regions=regions))
             host.restore_workspace_view(workspace)
             host.edit_history.record(previous)
             host.statusBar().showMessage('重采样已应用，取景和选区已映射到新网格。Ctrl+Z 恢复原图与取景。',15000)

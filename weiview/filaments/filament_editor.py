@@ -212,6 +212,10 @@ class FilamentEditor(QtWidgets.QDialog):
         self.threshold=Number(params.get('threshold',low*.5+high*.5),-NUMBER_MAX)
         self.min_voxels=integer(params.get('min_voxels',20));self.auto_radius=QtWidgets.QCheckBox('骨架生成后拟合体素边界半径');self.auto_radius.setChecked(True)
         form.addRow('原始强度阈值 >',self.threshold);form.addRow('最小体素数',self.min_voxels);form.addRow(self.auto_radius)
+        self.allow_loops = QtWidgets.QCheckBox('允许骨架成环')
+        self.allow_loops.setChecked(params.get('allow_loops', host.allow_loops.isChecked()))
+        self.allow_loops.setToolTip('取消后按物理边长保留最小生成树。仅用于生成骨架，不修改已有手绘路径。')
+        form.addRow(self.allow_loops)
         skeleton=QtWidgets.QPushButton('从阈值生成骨架草稿');skeleton.clicked.connect(self.skeleton);form.addRow(skeleton)
         form.addRow(note('此操作替换整个草稿，可撤销。骨架采用 Lee 细化，分支是图路径，不等同于专有自动追踪。'))
         self.seed_button=QtWidgets.QPushButton('种子 / Keep-Discard 分类…');self.seed_button.clicked.connect(self.open_seed_editor);form.addRow(self.seed_button)
@@ -314,6 +318,7 @@ class FilamentEditor(QtWidgets.QDialog):
         self.slider.valueChanged.connect(self.index.setValue);self.index.valueChanged.connect(self.refresh_image)
         self.edge_ids.textChanged.connect(self.refresh_image);self.table_kind.currentIndexChanged.connect(self.refresh_table)
         for field in (self.threshold,self.min_voxels,self.weight,self.max_expansions,self.radius,self.terminal_length):field.valueChanged.connect(self.settings_changed)
+        self.allow_loops.toggled.connect(self.settings_changed)
         for field in (self.strict,self.use_roi,self.auto_radius):field.toggled.connect(self.settings_changed)
         self.new_type.currentIndexChanged.connect(self.settings_changed)
         self.soma_channel.currentIndexChanged.connect(self.soma_channel_changed)
@@ -373,7 +378,7 @@ class FilamentEditor(QtWidgets.QDialog):
         for key,field in (('threshold',self.threshold),('min_voxels',self.min_voxels),('intensity_weight',self.weight),
             ('max_expansions',self.max_expansions),('radius',self.radius),('terminal_length',self.terminal_length)):
             if key in params:field.setValue(params[key])
-        for key,field in (('strict_threshold',self.strict),('auto_radius',self.auto_radius)):
+        for key,field in (('strict_threshold',self.strict),('auto_radius',self.auto_radius),('allow_loops',self.allow_loops)):
             if key in params:field.setChecked(params[key])
         if 'edge_type' in params:self.new_type.setCurrentIndex(self.new_type.findData(params['edge_type']))
         bounds=params.get('roi_bounds') or params.get('roi')
@@ -711,6 +716,7 @@ class FilamentEditor(QtWidgets.QDialog):
 
     def parameters(self):
         return dict(threshold=self.threshold.value(),min_voxels=self.min_voxels.value(),
+            allow_loops=self.allow_loops.isChecked(),
             intensity_weight=self.weight.value(),strict_threshold=self.strict.isChecked(),max_expansions=self.max_expansions.value(),
             radius=self.radius.value(),edge_type=self.new_type.currentData(),terminal_length=self.terminal_length.value(),auto_radius=self.auto_radius.isChecked(),
             soma=self.soma_parameters(),seeds=copy.deepcopy(self.seed_tool_parameters),seed_models=copy.deepcopy(self.reusable_seed_models),
@@ -834,13 +840,14 @@ class FilamentEditor(QtWidgets.QDialog):
 
     def skeleton(self):
         volume=self.volume;spacing=self.spacing.copy();threshold=self.threshold.value();minimum=self.min_voxels.value();fit=self.auto_radius.isChecked()
+        allow_loops = self.allow_loops.isChecked()
         def calculate():
             from weiview.filaments.filament_graph import build_graph, refit_radii
-            result=analysis.trace_filaments(volume,threshold,minimum,spacing)
+            result=analysis.trace_filaments(volume,threshold,minimum,spacing,allow_loops=allow_loops)
             graph=build_graph(result['points'],result['edges'],volume=volume,spacing=spacing)
             graph=refit_radii(graph,volume,threshold,spacing) if fit and not self.cancel_event.is_set() else graph
             graph['filament_meta']['skeleton_parameters']=dict(method='Lee',threshold=threshold,min_voxels=minimum,
-                spacing=list(map(float,spacing)),fit_radius=fit)
+                spacing=list(map(float,spacing)),fit_radius=fit,allow_loops=allow_loops)
             if 'soma_labels' in self.draft:
                 from weiview.filaments.filament_soma import attach_somas
                 meta=self.draft['filament_meta']['soma']

@@ -6,6 +6,7 @@ import shutil
 from PyQt5 import QtCore,QtWidgets
 from weiview.app.widgets import Job, note, spin, icon, NoWheelEdits
 from weiview.app.snapshot import capture_view, captured_spatial_metadata
+from weiview.animation.animation_markers import KeyframeMarkers
 from weiview.animation.animation_core import camera_at, rotate_camera, FrameWriter, object_visibility
 
 
@@ -163,9 +164,9 @@ class AnimationDialog(QtWidgets.QDialog):
         self._preview_restored=False;self._delete_undo=None;self._restore_failure_binding=None
         self.setWindowTitle('三维动画 · 关键帧与导出');self.resize(660,640);self.setMinimumSize(540,440)
         layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(10,10,10,10);layout.setSpacing(6)
-        guidance=note('先调整场景，再记录关键帧；Ctrl / Shift 可多选。')
-        guidance.setToolTip('记录相机、数据时间 T、通道、对象外观与三维文字。位置百分比决定关键帧间隔，显示变化不修改原始像素。')
-        layout.addWidget(guidance)
+        self.guidance = note('')
+        self.guidance.setToolTip('记录相机、数据时间 T、通道、对象外观与三维文字。位置百分比决定关键帧间隔，显示变化不修改原始像素。')
+        layout.addWidget(self.guidance)
         self.table=QtWidgets.QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['位置 %','数据 T','显示记录'])
         self.table.setAccessibleName('动画关键帧');self.table.setToolTip('选中行后可删除或按 Delete；数值框中的 Delete 只编辑数值。预览中删除会先停止并恢复场景。')
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
@@ -233,10 +234,18 @@ class AnimationDialog(QtWidgets.QDialog):
         scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumHeight(48);scroll.setWidget(body);layout.addWidget(scroll,1);self.options_scroll=scroll
         self.sync_toggle.toggled.connect(lambda expanded:scroll.ensureWidgetVisible(self.sync_group) if expanded else None)
         footer_widget=QtWidgets.QWidget();footer_widget.setObjectName('DialogActions');footer_layout=QtWidgets.QVBoxLayout(footer_widget);footer_layout.setContentsMargins(0,4,0,0);footer_layout.setSpacing(6);layout.addWidget(footer_widget)
-        timeline=QtWidgets.QHBoxLayout();footer_layout.addLayout(timeline)
-        self.preview_slider=QtWidgets.QSlider(QtCore.Qt.Horizontal);self.preview_slider.setRange(0,self.count.value()-1);self.preview_slider.setAccessibleName('动画预览帧');timeline.addWidget(self.preview_slider,1)
+        timeline = QtWidgets.QGridLayout()
+        timeline.setColumnStretch(0, 1)
+        timeline.setVerticalSpacing(1)
+        footer_layout.addLayout(timeline)
+        self.marker_position = QtWidgets.QLabel()
+        self.marker_position.setMinimumWidth(self.fontMetrics().horizontalAdvance('100.000%'))
+        self.markers = KeyframeMarkers(self.table, self.marker_position)
+        timeline.addWidget(self.markers, 0, 0)
+        timeline.addWidget(self.marker_position, 0, 1)
+        self.preview_slider=QtWidgets.QSlider(QtCore.Qt.Horizontal);self.preview_slider.setRange(0,self.count.value()-1);self.preview_slider.setAccessibleName('动画预览帧');timeline.addWidget(self.preview_slider, 1, 0)
         self.preview_slider.setToolTip('预览输出动画帧；不同于主窗口的数据时间 T 播放。停止后恢复场景。')
-        self.preview_position=QtWidgets.QLabel('0 / 60');timeline.addWidget(self.preview_position)
+        self.preview_position=QtWidgets.QLabel('0 / 60');timeline.addWidget(self.preview_position, 1, 1)
         preview=QtWidgets.QHBoxLayout();footer_layout.addLayout(preview)
         self.preview_play=QtWidgets.QPushButton('播放预览');self.preview_play.setIcon(icon('play'));preview.addWidget(self.preview_play)
         self.preview_stop=QtWidgets.QPushButton('停止并恢复');self.preview_stop.setEnabled(False);preview.addWidget(self.preview_stop)
@@ -296,11 +305,11 @@ class AnimationDialog(QtWidgets.QDialog):
 
     def refresh(self):
         count = len(self.host.keyframes)
+        self.markers.drag = None
         self.table.setRowCount(count)
         for i,key in enumerate(self.host.keyframes):
             at=spin(key['at']*100,0,100,3);self.table.setCellWidget(i,0,at)
-            at.valueChanged.connect(lambda value,k=key:k.update(at=value/100))
-            at.valueChanged.connect(self._forget_delete)
+            at.valueChanged.connect(lambda value, row=i: self._position_changed(row, value))
             source=QtWidgets.QSpinBox();source.setRange(1,self.host.dataset.n_frames);source.setValue(key.get('source_frame',self.host.current_frame)+1)
             self.table.setCellWidget(i,1,source);source.valueChanged.connect(lambda value,k=key:k.update(source_frame=value-1))
             source.valueChanged.connect(self._forget_delete)
@@ -315,18 +324,31 @@ class AnimationDialog(QtWidgets.QDialog):
             summary.setFlags(summary.flags() & ~QtCore.Qt.ItemIsEditable)
             material_note=f'材质记录 {sum("material" in style for style in materials.values())} 项；旧外观沿用当前材质。' if isinstance(materials,dict) else ''
             summary.setToolTip(material_note+'在主场景调整显示，再替换选中状态。通道数量改变后可用“当前通道 → 全部帧”同步；相机、时间和对象记录保留。');self.table.setItem(i,2,summary)
+        self.markers.setVisible(count > 0)
+        self.marker_position.setVisible(count > 0)
+        self.markers.sync()
+        # 先刷新嵌套底栏，删除最后一个关键帧时立即归还标记行的高度。
+        self.markers.parentWidget().layout().activate()
         self.table.setVisible(count > 0)
+        self._marker_hint()
         self.update_selection()
         enough=count>=2;self.mode.model().item(0).setEnabled(enough)
         if not enough and self.mode.currentData()=='keyframes':self.mode.setCurrentIndex(1)
         self._guard_controls()
+
+    def _position_changed(self, row, percent):
+        self.host.keyframes[row]['at'] = percent / 100
+        if self.table.currentRow() != row:
+            self.table.selectRow(row)
+        self.markers.sync()
+        self._forget_delete()
 
     def update_selection(self):
         selected=bool(self._selected_rows());idle=self._idle()
         can_delete=not self.closed and not self._external_busy() and not self._restore_blocked()
         active=self.preview_session is not None and self.preview_session.state!='stopped'
         paused=active and self.preview_session.state=='paused'
-        for control in (self.table,self.motion_group):control.setEnabled(can_delete and not active)
+        for control in (self.table,self.markers,self.motion_group):control.setEnabled(can_delete and not active)
         self.export_button.setEnabled(can_delete and (not active or paused))
         self.output_group.setEnabled(can_delete)
         self.sample_button.setEnabled(can_delete and paused)
@@ -439,7 +461,22 @@ class AnimationDialog(QtWidgets.QDialog):
             selection.select(self.table.model().index(i,2),QtCore.QItemSelectionModel.Select|QtCore.QItemSelectionModel.Rows)
         selection.setCurrentIndex(self.table.model().index(deleted[-1][0],2),QtCore.QItemSelectionModel.NoUpdate)
 
+    def _marker_hint(self):
+        if self.table.rowCount() < 2:
+            text = '先调整场景，再记录至少两个关键帧。Ctrl / Shift 可多选。'
+        elif self.mode.currentData() == 'rotate':
+            text = '当前按旋转播放。选择“关键帧插值”后，拖动菱形调整转场间距。'
+        else:
+            text = '拖动菱形调整关键帧间距。Ctrl / Shift 可多选表格行。'
+        self.guidance.setText(text)
+        self.guidance.setVisible(self.height() >= 500 or self.mode.currentData() == 'rotate')
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._marker_hint()
+
     def update_mode(self,*_):
+        self._marker_hint()
         enabled=self.mode.currentData()=='rotate';self.axis.setEnabled(enabled);self.degrees.setEnabled(enabled)
         self.animate_channels.setEnabled(not enabled)
         self.animate_objects.setEnabled(not enabled)

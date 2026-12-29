@@ -252,6 +252,129 @@ def test_channel_delete_and_undo_keep_current_frame_and_slice_roi(host, app, mon
     assert host.channels[1]['gamma']==1.7 and host.roi_state()==roi and not host.errors
 
 
+def test_reader_cache_when_install_folder_is_read_only(tmp_path, monkeypatch):
+    import tempfile
+    from pathlib import Path
+    from weiview.data_io.format_dialog import reader_cache
+
+    locked_dir = tmp_path / 'app' / 'temp'
+    mkdir = Path.mkdir
+
+    def create(path, *args, **kwargs):
+        if path == locked_dir:
+            raise PermissionError('read-only install')
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'mkdir', create)
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    with reader_cache(locked_dir, 'import-live-') as folder:
+        assert Path(folder).parent == tmp_path
+        assert Path(folder).is_dir()
+    assert not Path(folder).exists()
+
+
+def test_home_can_resume_a_recent_volume_outside_library_search(host, app, tmp_path):
+    path = tmp_path / 'cells.npy'
+    save_dataset(path, volumes()[0])
+    library = host.arena_browser
+    library.set_history_store(QtCore.QSettings(str(tmp_path / 'history.ini'), QtCore.QSettings.IniFormat))
+    home = host.empty
+    assert home.recent_panel.isHidden()
+    library.remember_opened(path, rgb=np.full((16, 18, 3), 155, dtype=np.uint8))
+    library.search_edit.setText('unrelated')
+    host.show_home()
+    host.show()
+    app.processEvents()
+    assert library.recent_list.item(0).isHidden()
+    assert home.recent_panel.isVisible()
+    index = home.recents.model().index(0, 0)
+    assert not index.data(QtCore.Qt.DecorationRole).isNull()
+    home.recents.setCurrentIndex(index)
+    QtTest.QTest.keyClick(home.recents, QtCore.Qt.Key_Return)
+    wait(app, lambda: host.errors or (not host.busy and host.dataset is not None))
+    assert not host.errors
+    np.testing.assert_array_equal(host.dataset.data, volumes()[0].data)
+
+
+def test_saved_roi_list_is_per_volume_undoable_and_portable(host, app, tmp_path):
+    from weiview.scene.roi_list import RegionDialog
+
+    first, second = volumes()
+    host.set_dataset(first)
+    host.show_slice_plane('XY')
+    for name, pairs in [('膜', ((1, 7), (2, 8))), ('核', ((6, 14), (6, 12)))]:
+        host._apply_slice_roi((0, 1), pairs)
+        host.regions_button.click()
+        dialog = host.findChild(RegionDialog)
+        dialog.name.setText(name)
+        dialog.add.click()
+        dialog.name.setText(name)
+        dialog.add.click()
+        assert '不重复' in dialog.status.text()
+        dialog.close()
+        app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        host.clear_roi()
+    saved = host.saved_regions
+    assert len(saved) == 2
+    host.open_regions()
+    dialog = host.findChild(RegionDialog)
+    assert dialog.remove.isVisible() and dialog.use.isVisible()
+    dialog.table.setCurrentItem(dialog.table.topLevelItem(0))
+    dialog.use.click()
+    assert host.crop_scope.isChecked() and host.sections.display_roi == saved[0][1]
+    assert not host.creation_full_image_final.isChecked()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    host.open_regions()
+    dialog = host.findChild(RegionDialog)
+    dialog.table.setCurrentItem(dialog.table.topLevelItem(1))
+    dialog.remove.click()
+    dialog.close()
+    assert host.saved_regions == saved[:1]
+    host.undo_action.trigger()
+    assert host.saved_regions == saved
+    host.redo_action.trigger()
+    assert host.saved_regions == saved[:1]
+    host.undo_action.trigger()
+    path = tmp_path / 'regions.weiview'
+    host.save_to(path)
+    host.set_dataset(second)
+    assert not host.saved_regions
+    host.load_session(str(path))
+    wait(app, lambda: not host.busy)
+    assert not host.errors and host.saved_regions == saved
+    assert host.roi_state().bounds == saved[0][1] and host.crop_scope.isChecked()
+
+
+def test_filament_loop_option_preserves_nodes_and_recomputes_lengths(host):
+    from weiview.analysis.analysis_dispatch import analyze
+    from weiview.analysis.presets import validate_preset
+
+    volume = np.zeros((3, 12, 18), dtype=np.uint8)
+    volume[1, 2:9, 2:9] = 100
+    volume[1, 3:8, 3:8] = 0
+    volume[1, 2:10, 15] = 100
+    dataset = VolumeDataset(volume, spacing=(0.5, 0.7, 2))
+    host.set_dataset(dataset)
+    host.choose_analysis('filaments')
+    host.threshold.setValue(50)
+    host.min_voxels.setValue(2)
+    assert host.allow_loops.isChecked()
+    loops = analyze('filaments', volume, host.current_params(), dataset.spacing)
+    host.allow_loops.setChecked(False)
+    preset = host.capture_parameter_preset()
+    assert not preset['params']['allow_loops']
+    tree = analyze('filaments', volume, preset['params'], dataset.spacing)
+    np.testing.assert_array_equal(loops['points'], tree['points'])
+    assert len(loops['edges']) > len(tree['edges']) == len(tree['points']) - 2
+    lengths = np.linalg.norm(np.diff(tree['points'][tree['edges']], axis=1), axis=2)
+    assert sum(row['length'] for row in tree['rows']) == pytest.approx(lengths.sum())
+    assert sum(row['edge_count'] for row in tree['rows']) == len(tree['edges'])
+    del preset['params']['allow_loops']
+    assert validate_preset(preset)['params']['allow_loops']
+    host.apply_parameter_preset(preset)
+    assert host.allow_loops.isChecked()
+
+
 def test_toolbar_shares_menu_commands_and_data_availability(host):
     buttons={b.text():b for b in host.findChildren(QtWidgets.QToolButton,'CommandButton')}
     names=('保存','切片','正交截面','图像处理','共定位','动画','快照','Vantage')

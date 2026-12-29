@@ -206,7 +206,7 @@ def _npy(path, limit, cancel):
     plane = data[tuple(slice(None) if a in "YX" else 0 for a in axes)]
     if "".join(a for a in axes if a in "YX") == "XY":
         plane = plane.T
-    return plane, list(data.shape), str(data.dtype), metadata.get("unit", "px"), _selection(axes)
+    return plane, list(data.shape), str(data.dtype), metadata.get("unit", "px"), axes, _selection(axes)
 
 
 def _npy_header(stream, cancel):
@@ -280,7 +280,7 @@ def _npz(path, limit, cancel):
             plane = np.frombuffer(buffer, dtype=dtype).reshape(sizes, order="F" if fortran else "C")
             if xy == "XY":
                 plane = plane.T
-    return plane, list(shape), str(dtype), unit if unit is not None else "px", _selection(axes) + "; NPZ streamed data.npy"
+    return plane, list(shape), str(dtype), unit if unit is not None else "px", axes, _selection(axes) + "; NPZ streamed data.npy"
 
 
 def _tiff(path, limit, cancel):
@@ -314,7 +314,7 @@ def _tiff(path, limit, cancel):
         if axes[-2:] == "XY":
             plane = plane.T
         _check_cancel(cancel)
-        return plane, list(series.shape), str(series.dtype), unit, _selection(axes) + "; TIFF page=0"
+        return plane, list(series.shape), str(series.dtype), unit, axes, _selection(axes) + "; TIFF page=0"
 
 
 def _ims_extent(group, fallback):
@@ -373,7 +373,7 @@ def _ims(path, limit, cancel):
             _check_cancel(cancel)
             plane = pixels[0, :shape[1], :shape[2]]
             _check_cancel(cancel)
-            return plane, source_shape, str(pixels.dtype), unit, _selection("TCZYX") + f"; IMS {level}"
+            return plane, source_shape, str(pixels.dtype), unit, "TCZYX", _selection("TCZYX") + f"; IMS {level}"
         raise ValueError("No bounded Imaris 2D preview: " + "; ".join(failures or ["missing resolution data"]))
 
 
@@ -419,9 +419,9 @@ def thumbnail(path, *, max_edge=192, max_plane_bytes=67108864, cancel=None):
     reader = {".npy": _npy, ".npz": _npz, ".tif": _tiff, ".tiff": _tiff, ".ims": _ims}.get(path.suffix.lower())
     if reader is None:
         raise ValueError(f"Unsupported preview dataset format: {path.suffix}")
-    plane, shape, dtype, unit, preview = reader(path, max_plane_bytes, cancel)
+    plane, shape, dtype, unit, axes, preview = reader(path, max_plane_bytes, cancel)
     rgb = _rgb(plane, int(max_edge), cancel)
     description = f"{path.name} | shape={shape} | {dtype} | {unit} | {preview}"
     if project is not None:
         description = f"{project.name} -> {description}"
-    return dict(rgb=rgb, description=description, shape=shape, dtype=dtype, unit=unit, preview=preview)
+    return dict(rgb=rgb, description=description, shape=shape, axes=axes, dtype=dtype, unit=unit, preview=preview)

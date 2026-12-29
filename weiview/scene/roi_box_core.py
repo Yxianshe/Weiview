@@ -63,6 +63,21 @@ def validate_bounds(bounds, shape_zyx):
     return tuple(result)
 
 
+def read_regions(records, shape_zyx):
+    """按工程当前体积的网格校验所有选区，不裁短或合并重叠范围。"""
+    regions = []
+    names = set()
+    if not isinstance(records, (tuple, list)):
+        raise ValueError('工程中的 ROI 列表格式无效。')
+    for record in records:
+        name, bounds = _items(record, 2, 'ROI')
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValueError('工程中有空白或重名的 ROI。')
+        names.add(name)
+        regions.append((name, validate_bounds(bounds, shape_zyx)))
+    return tuple(regions)
+
+
 def world_edges(bounds, shape_zyx, spacing_xyz):
     """Return (xmin, xmax, ymin, ymax, zmin, zmax) at voxel faces."""
     pairs = validate_bounds(bounds, shape_zyx)

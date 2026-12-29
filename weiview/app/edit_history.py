@@ -10,6 +10,7 @@ class RoiState:
     visible: bool
     analysis_scope: bool
     full_image_final: bool
+    saved_regions: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class EditHistory:
         self.redo = []
 
     def refresh(self):
+        from weiview.app.shortcuts import shortcut_text
+
         host = self.host
         ready = host.dataset is not None and not host.busy
         for action, entries, verb in ((host.undo_action, self.undo, '撤销'),
@@ -57,8 +60,7 @@ class EditHistory:
             labels = {ImageState: '图像编辑', RoiEditState: 'ROI 修改', MaskState: 'FLIM 遮罩',
                       SceneDeleteState: '场景删除', SceneImportState: '对象导入'}
             label = labels[type(entries[-1])] if entries else ''
-            shortcuts = 'Ctrl+Z' if action is host.undo_action else 'Ctrl+Y / Ctrl+Shift+Z'
-            action.setToolTip(f'{verb}{label}（{shortcuts}）' if entries else f'{verb}（{shortcuts}）')
+            action.setToolTip(f'{verb}{label}（{shortcut_text(action)}）')
         delete_button = getattr(host, 'scene_undo_delete', None)
         if delete_button is not None:
             latest_delete = bool(self.undo) and isinstance(self.undo[-1], SceneDeleteState)

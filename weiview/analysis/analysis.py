@@ -445,14 +445,16 @@ def segment_cells(volume, threshold, seed_distance: float = 5, min_voxels=20,
     return _objects(labels, data, min_voxels, spacing)
 
 
-def trace_filaments(volume, threshold, min_voxels=20, spacing=(1, 1, 1)) -> dict:
+def trace_filaments(volume, threshold, min_voxels=20, spacing=(1, 1, 1), *, allow_loops=True) -> dict:
     """Lee skeleton of size-filtered components, with a 26-neighbor lattice graph.
 
     Return physical XYZ points, integer Mx2 undirected edges (each exactly once),
     and component rows including length, node_count, edge_count and raw object
     stats. Length sums physical Euclidean graph edges. Skeletonization is on the
     voxel lattice, not an isotropic resampling or subvoxel curve fit; junction
-    diagonals are retained. Components thinned away have zero nodes/length.
+    diagonals are retained by default. With allow_loops=False each connected
+    skeleton keeps its minimum spanning tree weighted by physical edge length.
+    Components thinned away have zero nodes/length.
     """
     data = np.asarray(volume)
     if data.ndim != 3 or data.dtype.kind not in "buif":
@@ -489,6 +491,17 @@ def trace_filaments(volume, threshold, min_voxels=20, spacing=(1, 1, 1)) -> dict
         chunks.append(np.column_stack((source[present], target[present])))
     edges = np.concatenate(chunks, axis=0) if chunks else np.empty((0, 2), dtype=np.intp)
     lengths = np.linalg.norm(points[edges[:, 1]] - points[edges[:, 0]], axis=1)
+    if not isinstance(allow_loops, (bool, np.bool_)):
+        raise ValueError("allow_loops must be boolean")
+    if not allow_loops and len(edges):
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import minimum_spanning_tree
+
+        # 只存每条无向边一次。用稀疏输入保留单位很小的标定长度。
+        graph = csr_matrix((lengths, (edges[:, 0], edges[:, 1])), shape=(len(points), len(points)))
+        tree = minimum_spanning_tree(graph).tocoo()
+        edges = np.column_stack((tree.row, tree.col)).astype(np.intp, copy=False)
+        lengths = tree.data
     edge_labels = node_labels[edges[:, 0]]
     total_lengths = np.bincount(edge_labels, weights=lengths, minlength=len(rows) + 1)
     node_counts = np.bincount(node_labels, minlength=len(rows) + 1)

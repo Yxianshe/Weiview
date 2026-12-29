@@ -49,5 +49,6 @@ def analyze(kind, volume, params, spacing):
     if kind=='cells':
         return analysis.segment_cells(volume,params['threshold'],params['seed_distance'],params['min_voxels'],spacing)
     if kind=='filaments':
-        return analysis.trace_filaments(volume,params['threshold'],params['min_voxels'],spacing)
+        return analysis.trace_filaments(volume, params['threshold'], params['min_voxels'], spacing,
+                                        allow_loops=params.get('allow_loops', True))
     raise ValueError(kind)

@@ -7,6 +7,7 @@ from weiview.measurements.statistics_model import StatisticsModel, StatisticsPro
 from weiview.measurements import vantage_workflow as workflow
 from weiview.measurements.vantage_plot import VantagePlot
 from weiview.measurements.vantage_objects import VantageObjects
+from weiview.measurements.vantage_export import ChartExport, chart_menu
 
 
 def choice(items):
@@ -91,7 +92,9 @@ class VantageDialog(QtWidgets.QDialog):
             self.models.append(model);self.proxies.append(proxy);self.tables.append(table);self.views.addTab(table,title)
         self.status=note('就绪');self.status.setMaximumHeight(66);outer.addWidget(self.status)
         row=QtWidgets.QHBoxLayout();self.compute_button=QtWidgets.QPushButton('计算 / 刷新视图');self.compute_button.setProperty('role','run');self.cancel_button=QtWidgets.QPushButton('取消任务');self.export_button=QtWidgets.QPushButton('导出数据…');self.chart_button=QtWidgets.QPushButton('导出图表…');self.close_button=QtWidgets.QPushButton('关闭')
-        for button in (self.compute_button,self.cancel_button,self.export_button,self.chart_button):row.addWidget(button)
+        self.vector_action = chart_menu(self.chart_button, self.export_chart)
+        for button in (self.compute_button, self.cancel_button, self.export_button, self.chart_button):
+            row.addWidget(button)
         row.addStretch();row.addWidget(self.close_button);outer.addLayout(row)
         row=QtWidgets.QHBoxLayout();self.remember_button=QtWidgets.QPushButton('保存视图记录到工程');self.save_button=QtWidgets.QPushButton('保存参数…');self.load_button=QtWidgets.QPushButton('载入参数…');self.history=choice([('查看工程内记录',None)]+[(r.get('title','Vantage'),i) for i,r in enumerate(host.vantage_records)])
         for field in (self.remember_button,self.save_button,self.load_button):row.addWidget(field)
@@ -102,7 +105,7 @@ class VantageDialog(QtWidgets.QDialog):
         for field in (self.bins,self.columns,self.frame,self.simulations):field.valueChanged.connect(self.changed)
         for field in (self.time_traces,self.track_lines,self.current_only,self.use_roi):field.toggled.connect(self.changed)
         for field in (self.seed,self.radius_max):field.textChanged.connect(self.changed)
-        self.compute_button.clicked.connect(self.compute);self.cancel_button.clicked.connect(lambda:self.cancel_event.set());self.close_button.clicked.connect(self.reject);self.export_button.clicked.connect(self.export_dialog);self.chart_button.clicked.connect(self.export_chart)
+        self.compute_button.clicked.connect(self.compute);self.cancel_button.clicked.connect(lambda:self.cancel_event.set());self.close_button.clicked.connect(self.reject);self.export_button.clicked.connect(self.export_dialog)
         self.test_button.clicked.connect(self.compare);self.remember_button.clicked.connect(self.remember);self.save_button.clicked.connect(self.save_parameters);self.load_button.clicked.connect(self.load_parameters);self.history.currentIndexChanged.connect(self.history_changed)
         for field in (self.group_a,self.group_b,self.test,self.sample_unit):field.currentIndexChanged.connect(self.comparison_changed)
         self.plot.pointPicked.connect(self.point_picked)
@@ -120,13 +123,19 @@ class VantageDialog(QtWidgets.QDialog):
     def refresh_variables(self,*,preserve_missing=False):
         selected=[obj for i,obj in enumerate(self.objects) if self.sources.item(i).checkState()==QtCore.Qt.Checked
                   and (self.level.currentData()!='tracks' or obj['kind']=='tracks')]
-        keys=workflow.available_fields(selected,filament_level=self.filament_level.currentData()) or ['x','y','z']
+        keys = workflow.available_fields(selected, filament_level=self.filament_level.currentData(),
+                                         level=self.level.currentData()) or ['x', 'y', 'z']
+        kinds = {obj['kind'] for obj in selected}
         for name,field in self.variables.items():
             old=field.currentData();optional=name in ('color','size','sort')
             with QtCore.QSignalBlocker(field):
                 field.clear()
                 if optional:field.addItem('原始 / 不映射',None)
-                for key in keys:field.addItem(key,key)
+                for key in keys:
+                    title = workflow.field_title(key, kinds)
+                    if title != key and not key.startswith('_v_'):
+                        title += ' / ' + key
+                    field.addItem(title, key)
                 if preserve_missing and old is not None and old not in keys:field.addItem(old,old)
                 preferred='radius' if name=='y' and 'radius' in keys else 'length' if name=='y' and 'length' in keys else name
                 target=old if old in keys or optional and old is None or preserve_missing and old is not None else preferred if preferred in keys else None if optional else keys[0]
@@ -343,24 +352,30 @@ class VantageDialog(QtWidgets.QDialog):
         path,_=QtWidgets.QFileDialog.getSaveFileName(self,'导出完整Vantage统计','','JSON (*.json)')
         if not path or not self.export_current(result,revision):return
         self.job('导出Vantage统计',lambda event:workflow.export_results(path,result),lambda _:self.message('已导出JSON和对应完整CSV；frame为零基。'),writes=True,binding=self.binding if self.result is result else None,preflight=lambda:self.export_current(result,revision))
-    def export_chart(self):
-        if self.closed or self.running or self.host.busy:return
-        result=self.result or self.record
-        if result is None:return
-        revision=self.revision
-        objects=result['parameters']['mode']=='objects';path,_=QtWidgets.QFileDialog.getSaveFileName(self,'导出当前图表','','PNG (*.png)' if objects else 'PNG (*.png);;SVG (*.svg)')
-        if path and self.export_current(result,revision):
-            if objects and self.result is None:self.message('历史对象几何需重新计算后导出。');return
-            try:
-                if objects:self.object_view.view.capture(path)
-                else:self.plot.save_to(path)
-                self.message('图表已导出；显示采样说明见数据导出。')
-            except (ValueError,OSError) as exc:self.message(str(exc))
+
+    def export_chart(self, mode='screen'):
+        result = self.result or self.record
+        if self.closed or self.running or self.host.busy or not result:
+            return
+        objects = result['parameters']['mode'] == 'objects'
+        if objects and self.result is None:
+            self.message('请先重新计算历史记录中的对象几何。')
+            return
+        revision = self.revision
+        source = self.object_view if objects else self.plot
+        chart = ChartExport(self, source, objects=objects,
+                            is_current=lambda: self.export_current(result, revision))
+        chart.run(mode)
+
     def set_task_enabled(self,enabled):
         idle=enabled and not self.running and not self.closed;available=self.result is not None or self.record is not None
         self.controls.setEnabled(idle);self.views.setEnabled(idle);self.history.setEnabled(idle)
         self.compute_button.setEnabled(idle);self.cancel_button.setEnabled(self.running);self.export_button.setEnabled(idle and available)
-        result=self.result or self.record;self.chart_button.setEnabled(idle and available and (result['parameters']['mode']!='objects' or self.result is not None))
+        result = self.result or self.record
+        objects = available and result['parameters']['mode'] == 'objects'
+        can_capture = idle and available and (not objects or self.result is not None)
+        self.chart_button.setEnabled(can_capture)
+        self.vector_action.setVisible(not objects)
         self.test_button.setEnabled(idle and self.result is not None and self.result['parameters']['mode']!='spatial');self.remember_button.setEnabled(idle and self.result is not None and not self.saved)
         self.save_button.setEnabled(idle);self.load_button.setEnabled(idle)
     def reject(self):

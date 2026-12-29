@@ -13,7 +13,7 @@ def startup_stage(text):
         _startup_log.write(f'{time.perf_counter():.3f}  {text}\n');_startup_log.flush()
 
 def main():
-    parser=argparse.ArgumentParser(description='维观 / Weiview — volumetric imaging workstation')
+    parser=argparse.ArgumentParser(description='维观 / Weiview — microscopy and 3D image analysis')
     parser.add_argument('path',nargs='?')
     parser.add_argument('--sample',action='store_true')
     parser.add_argument('--scalar-session',help='Open scalar source-reference JSON settings (or a legacy NPZ session)')
@@ -35,7 +35,7 @@ def main():
     painter.setPen(QtGui.QColor(TOKENS['text']));painter.setFont(QtGui.QFont(FONT_FAMILY,20,QtGui.QFont.DemiBold))
     painter.drawText(112,77,'维观 · Weiview')
     painter.setFont(QtGui.QFont(FONT_FAMILY,FONT_PT));painter.setPen(QtGui.QColor(TOKENS['muted']))
-    painter.drawText(114,105,'三维图像工作站');painter.end()
+    painter.drawText(114,105,'科研图像与三维分析工作站');painter.end()
     splash=QtWidgets.QSplashScreen(splash_image)
     splash.showMessage('正在加载三维引擎与分析组件…',QtCore.Qt.AlignBottom|QtCore.Qt.AlignHCenter,QtGui.QColor(TOKENS['muted']))
     splash.show();app.processEvents();startup_stage('Splash visible')
