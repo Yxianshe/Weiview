@@ -60,6 +60,24 @@ class _IconThemeUpdates(QtCore.QObject):
             self._refresh_icon(action.icon(), action.setIcon)
 
 
+def _add_icon_sizes(result, svg, color, mode, *, details=False):
+    # The source files are also valid standalone SVGs. Resolve the control
+    # highlights here, without recoloring channel swatches or the app identity.
+    svg = svg.replace('currentColor', color)
+    for ink, token in (('#1678d3', 'icon_detail'), ('#00887f', 'icon_teal'), ('#7956df', 'icon_violet')):
+        svg = svg.replace(ink, TOKENS[token] if details else color)
+    renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode()))
+    # Render at the physical pixel sizes used by the 16–24 px controls, also
+    # on 125%, 150% and 200% screens. Avoid filtering thin strokes twice.
+    for size in (16, 18, 20, 22, 24, 25, 28, 30, 32, 33, 36, 40, 44, 48, 64):
+        pix = QtGui.QPixmap(size, size)
+        pix.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(pix)
+        renderer.render(painter)
+        painter.end()
+        result.addPixmap(pix, mode)
+
+
 def icon(name, color=None, *, role=None):
     """Shared icon: text/accent roles follow the theme; explicit colors stay fixed."""
     app = QtWidgets.QApplication.instance()
@@ -68,16 +86,14 @@ def icon(name, color=None, *, role=None):
     role = (role or 'text') if color is None else None
     if color is None:
         color = TOKENS[role]
-    key = (name, color, role)
+    key = (name, color, role, theme.current_theme() if role else None)
     if key not in _icons:
         raw = (Path(__file__).parents[1]/'icons'/f'{name}.svg').read_text(encoding='utf-8')
-        renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(raw.replace('currentColor', color).encode()))
-        pix = QtGui.QPixmap(64,64)
-        pix.fill(QtCore.Qt.transparent)
-        p = QtGui.QPainter(pix)
-        renderer.render(p)
-        p.end()
-        _icons[key] = QtGui.QIcon(pix)
+        result = QtGui.QIcon()
+        _add_icon_sizes(result, raw, color, QtGui.QIcon.Normal, details=role == 'text')
+        if role is not None:
+            _add_icon_sizes(result, raw, TOKENS['disabled'], QtGui.QIcon.Disabled)
+        _icons[key] = result
         if role is not None:
             # QIcon copies retain cacheKey, including ones already installed.
             _icon_roles[_icons[key].cacheKey()] = (name, role)
@@ -152,13 +168,24 @@ class Job(QtCore.QRunnable):
 class ElidedHeading(QtWidgets.QLabel):
     """One-line workspace identity; retain the complete value in its tooltip."""
     def __init__(self,text):
-        super().__init__('');self.full_text='';self.setMinimumWidth(0)
+        super().__init__('');self.full_text='';self.compact='';self.setMinimumWidth(0)
+        self.setTextFormat(QtCore.Qt.PlainText)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred);self.setText(text)
-    def setText(self,text):
+    def setText(self,text,*,compact=''):
+        self.compact=compact
         self.full_text=str(text);self.setToolTip(self.full_text);self.setAccessibleName(self.full_text);self.elide()
     def elide(self):
         if hasattr(self,'full_text'):
-            QtWidgets.QLabel.setText(self,self.fontMetrics().elidedText(self.full_text,QtCore.Qt.ElideMiddle,max(0,self.contentsRect().width()-24)))
+            metrics=self.fontMetrics()
+            width=max(0,self.contentsRect().width()-(24 if self.property('heading') else 4))
+            text=self.full_text
+            if self.compact:
+                choices = (self.compact,) if isinstance(self.compact, str) else self.compact
+                for alternate in choices:
+                    if metrics.horizontalAdvance(text) <= width:
+                        break
+                    text = alternate
+            QtWidgets.QLabel.setText(self,metrics.elidedText(text,QtCore.Qt.ElideMiddle,width))
     def resizeEvent(self,event):super().resizeEvent(event);self.elide()
     def changeEvent(self,event):super().changeEvent(event);self.elide()
 
@@ -518,12 +545,14 @@ class SliceCanvas(QtWidgets.QGraphicsView):
         self.auto_fit = True
         self._pending_viewport = None
         self._pan_start = None
+        self._pending_pick = None
 
     def _apply_theme(self):
         self.setBackgroundBrush(QtGui.QColor(TOKENS['image_well']))
         self.viewport().update()
 
     def set_image(self, rgb, spacing, position, unit='px', fit=False, *, region=None):
+        self._pending_pick = None
         height,width=rgb.shape[:2]
         self.image_bounds=QtCore.QRectF(0,0,width*spacing[0],height*spacing[1])
         x0,y0=0,0
@@ -737,6 +766,7 @@ class SliceCanvas(QtWidgets.QGraphicsView):
         return tuple(pairs)
 
     def mousePressEvent(self,e):
+        self._pending_pick = None
         if self.roi_drawing and e.button()==QtCore.Qt.LeftButton:
             point=self.mapToScene(e.pos())
             if self.pixmap is not None and self.image_bounds.contains(point):
@@ -769,7 +799,9 @@ class SliceCanvas(QtWidgets.QGraphicsView):
                         self.measurementFinished.emit([[q.x()/sx-.5,q.y()/sy-.5],[p.x()/sx-.5,p.y()/sy-.5]])
                         self.measured.emit(d)
                     return
-                self.clicked.emit(p.x()/self.pixel_spacing[0],p.y()/self.pixel_spacing[1])
+                # ScrollHandDrag starts with the same button as picking. Wait until
+                # release so panning cannot add a point or move a linked section.
+                self._pending_pick = (p.x()/self.pixel_spacing[0], p.y()/self.pixel_spacing[1])
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self,e):
@@ -778,23 +810,29 @@ class SliceCanvas(QtWidgets.QGraphicsView):
             self._roi_outline.setRect(self._roi_rect(bounds))
             e.accept();return
         if self._pan_start is not None and (e.pos()-self._pan_start).manhattanLength()>=QtWidgets.QApplication.startDragDistance():
+            self._pending_pick = None
             if self.auto_fit:self.zoom_at(self._pan_start,1.)
             self.auto_fit=False
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self,e):
+        pick, self._pending_pick = self._pending_pick, None
+        start, self._pan_start = self._pan_start, None
         if self.roi_drawing and e.button()==QtCore.Qt.LeftButton:
             start=self._roi_start
             self.set_roi_drawing(True)
             if start is not None and (e.pos()-start[0]).manhattanLength()>=QtWidgets.QApplication.startDragDistance():
                 self.roiDrawn.emit(self._roi_pairs(start[1],self.mapToScene(e.pos())))
             e.accept();return
-        self._pan_start=None
         super().mouseReleaseEvent(e)
+        if (pick is not None and e.button()==QtCore.Qt.LeftButton and start is not None
+                and (e.pos()-start).manhattanLength()<QtWidgets.QApplication.startDragDistance()):
+            self.clicked.emit(*pick)
 
 
 class Sections(QtWidgets.QWidget):
     cursorChanged = QtCore.pyqtSignal()
+    sectionRefreshed = QtCore.pyqtSignal()
     measured = QtCore.pyqtSignal(float)
     measurementCreated = QtCore.pyqtSignal(object)
     roiDrawn = QtCore.pyqtSignal(object,object)
@@ -1025,7 +1063,8 @@ class Sections(QtWidgets.QWidget):
                 position_text=f'{axis_name}={physical:.4g} {self.dataset.unit}'
                 tooltip+=f'\n物理位置：{physical:g} {self.dataset.unit}'
             else:position_text=f'{axis_name} 第 {index+1} 层'
-            self.labels[p].setText(f'{title} · {position_text}')
+            compact = f'{p} FLIM · {position_text}' if scalar_key is not None else f'{p} {position_text}'
+            self.labels[p].setText(f'{title} · {position_text}', compact=compact)
             self.layer_numbers[p].setText(f'{index + 1} / {self.dataset.shape[-1-axis]}')
             field = self.axis_fields[axis_name]
             low, high = self._axis_limits()[axis]
@@ -1034,6 +1073,7 @@ class Sections(QtWidgets.QWidget):
                 field.setValue(index+1)
             self.labels[p].setToolTip(tooltip)
         self._refresh_measurements()
+        self.sectionRefreshed.emit()
 
     def grab_for_export(self):
         # Snapshot rendering adds its own scale at output resolution.

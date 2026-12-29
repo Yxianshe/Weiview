@@ -13,8 +13,24 @@ _COLUMNS = {
     'id': 'ID', 'x': 'X', 'y': 'Y', 'z': 'Z', 'radius': '半径', 'diameter': '直径',
     'volume': '体积', 'area': '面积', 'quality': '检测质量', 'voxel_count': '体素数',
     'mean_intensity': '平均强度', 'peak_intensity': '峰值强度', 'fitted_sphere_volume': '拟合球体积',
-    'frame': '帧索引', 'speed': '速度', 'displacement': '位移', 'distance': '距离',
+    'frame': '帧索引', 'channel': '通道索引', 'unit': '单位', 'speed': '速度',
+    'displacement': '位移', 'distance': '距离',
 }
+
+
+class ObjectTableView(QtWidgets.QTableView):
+    """Keep a visible selection in view when the chart leaves less room."""
+
+    def resizeEvent(self, event):
+        index = self.currentIndex()
+        follow = (index.isValid() and event.size().height() < event.oldSize().height()
+                  and self.selectionModel().isSelected(index)
+                  and 0 <= self.rowViewportPosition(index.row()) < event.oldSize().height())
+        super().resizeEvent(event)
+        if follow:
+            x = self.horizontalScrollBar().value()
+            self.scrollTo(index, self.EnsureVisible)
+            self.horizontalScrollBar().setValue(x)
 
 
 class ObjectTableModel(StatisticsModel):
@@ -49,6 +65,8 @@ class StatisticsOverview(QtWidgets.QSplitter):
         self.marker = None
         self.binding = None
         self.revision = None
+        self._image_key = None
+        self._dataset_id = None
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.redraw)
@@ -63,6 +81,7 @@ class StatisticsOverview(QtWidgets.QSplitter):
         self.image.setAccessibleName('统计联动 XY 切片')
         fit = QtWidgets.QToolButton()
         fit.setIcon(icon('focus'))
+        fit.setAccessibleName('重置统计切片缩放')
         fit.setToolTip('重置缩放')
         fit.clicked.connect(self.image.reset_view)
         header.addWidget(fit)
@@ -74,17 +93,34 @@ class StatisticsOverview(QtWidgets.QSplitter):
         self.chart_layout, controls = self.panel()
         self.x = _combo('统计横轴')
         self.y = _combo('统计纵轴')
+        self.axis_controls = []
         for label, box in (('X', self.x), ('Y', self.y)):
-            controls.addWidget(QtWidgets.QLabel(label))
+            title = QtWidgets.QLabel(label)
+            self.axis_controls.extend((title, box))
+            controls.addWidget(title)
             controls.addWidget(box, 1)
             box.currentIndexChanged.connect(self.schedule)
         self.message = QtWidgets.QLabel()
         self.message.setAlignment(QtCore.Qt.AlignCenter)
         self.message.setWordWrap(True)
-        self.chart_layout.addWidget(self.message, 1)
+        self.empty = QtWidgets.QWidget()
+        placeholder = QtWidgets.QVBoxLayout(self.empty)
+        placeholder.addStretch()
+        placeholder.addWidget(self.message)
+        self.create = QtWidgets.QPushButton(icon('plus'), '创建分析对象')
+        self.create.setToolTip('返回三维工作区的“创建 / 编辑”页，保留当前视角。')
+        self.create.clicked.connect(self.open_creator)
+        placeholder.addWidget(self.create, 0, QtCore.Qt.AlignCenter)
+        placeholder.addStretch()
+        self.chart_layout.addWidget(self.empty, 1)
         self.setSizes([510, 620])
         host.stats_proxy.modelReset.connect(self.schedule)
         host.stats_model.modelReset.connect(self.new_source)
+
+    def open_creator(self):
+        if self.host.dataset is not None and not self.host.busy:
+            self.host.return_to_workspace()
+            self.host.editor_tabs.setCurrentIndex(1)
 
     def panel(self):
         frame = QtWidgets.QFrame()
@@ -99,10 +135,12 @@ class StatisticsOverview(QtWidgets.QSplitter):
 
     def new_source(self):
         self.binding = None
+        self._image_key = None
         self.schedule()
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._image_key = None
         self.schedule()
 
     def schedule(self):
@@ -113,6 +151,8 @@ class StatisticsOverview(QtWidgets.QSplitter):
     def _sync_fields(self):
         host = self.host
         fields = numeric_fields(host.stats_model.source_rows())
+        for control in self.axis_controls:
+            control.setVisible(bool(fields))
         preferred = ('mean_intensity', 'quality', 'volume', 'area', 'intensity', 'x', 'y', 'diameter')
         ordered = [f for f in preferred if f in fields] + [f for f in fields if f not in preferred]
         for i, box in enumerate((self.x, self.y)):
@@ -149,9 +189,18 @@ class StatisticsOverview(QtWidgets.QSplitter):
         self.marker = None
         x, y = self.x.currentData(), self.y.currentData()
         ready = bool(x and host.stats_proxy.rowCount())
-        self.message.setVisible(not ready)
+        self.empty.setVisible(not ready)
         if not ready:
-            self.message.setText('筛选结果为空' if x else '选择有数值的分析对象后，在这里查看散点或分布。')
+            missing = not host.stats_model.rowCount()
+            self.create.setVisible(missing and host.dataset is not None)
+            if missing:
+                message = ('请在下方切换统计来源，或创建新的分析对象。' if host.objects else
+                           '创建斑点、表面或细胞后，可在这里查看分布和对应切片。')
+            elif not host.stats_proxy.rowCount():
+                message = '没有匹配的行。清空下方搜索框可恢复全部结果。'
+            else:
+                message = '当前来源没有可绘图的数值列。请在下方切换统计来源。'
+            self.message.setText(message)
         if ready and self.plot is None:
             from weiview.measurements.vantage_plot import VantagePlot
             self.plot = VantagePlot()
@@ -161,9 +210,8 @@ class StatisticsOverview(QtWidgets.QSplitter):
             self.plot.setVisible(ready)
             if ready:
                 unit = host.dataset.unit if host.dataset else ''
-                rows = ({x: row.get(x), **({y: row.get(y)} if y else {}),
-                         '_v_unit': unit, '_v_kind': self.kind} for row in host.stats_proxy.visible_rows())
-                self.plot.set_data('scatter' if y else 'histogram', rows, x=x, y=y)
+                self.plot.set_data('scatter' if y else 'histogram', host.stats_proxy.visible_rows(),
+                                   x=x, y=y, table_context=(unit, self.kind))
                 axes = self.plot.axes
                 axes.set_title('')
                 if axes.get_legend():
@@ -187,16 +235,20 @@ class StatisticsOverview(QtWidgets.QSplitter):
         if not self.isVisible() or self.revision != host._statistics_view_revision:
             return
         selected = host.table.selectionModel().selectedRows()
+        self.selected_count = len(selected)
+        self.selected_id = None
         if self.marker is not None:
             indices = np.array([index.row() for index in selected], dtype=np.intp)
-            mask = np.isin(self.plot.displayed_indices, indices)
-            points = self.plot.axes.collections[0].get_offsets()[mask]
-            self.marker.set_data(points[:, 0], points[:, 1])
+            # A selected row may be absent from the deterministic display sample.
+            x, y = (column[indices] for column in self.plot.table_axes)
+            valid = np.isfinite(x) & np.isfinite(y)
+            self.marker.set_data(x[valid], y[valid])
             self.plot.canvas.draw_idle()
         self.point = None
         self.frame = self.source_frame
         if selected and host.dataset is not None:
             row = host.stats_model.row_record(host.stats_proxy.source_row(selected[0]))
+            self.selected_id = row.get('id')
             location = host.statistic_location(row)
             if location is not None:
                 position, frame = location
@@ -210,21 +262,32 @@ class StatisticsOverview(QtWidgets.QSplitter):
         host = self.host
         ds = host.dataset
         self.image.setVisible(ds is not None)
-        if ds is None or self.revision != host._statistics_view_revision:
+        if ds is None or not self.isVisible() or self.revision != host._statistics_view_revision:
             return
         z, t = self.layers.value(), self.frame
         scalar = host.sections.scalar_provider
-        flim = bool(t == host.current_frame and scalar and scalar.slice_key() is not None)
+        key = scalar.slice_key(t) if scalar else None
+        flim = key is not None
         if flim:
-            image = scalar.slice_image('XY', z)
+            mode = 'FLIM'
         else:
             channels = host.render_ids()
-            image = composite_slice([ds.volume(t, c)[z] for c in channels],
-                                    [host.channels[c] for c in channels])
+            states = [host.channels[c] for c in channels]
+            mode = ' + '.join(f'C{i+1}' for i in channels if host.channels[i]['visible']) or '通道隐藏'
+            key = tuple((c, s['low'], s['high'], s['gamma'], s['opacity'], tuple(s['color']), s['visible'])
+                        for c, s in zip(channels, states))
+        image_key = (id(ds), id(ds.data), t, z, ds.spacing, ds.unit, key)
         point = self.point
         show_point = point is not None and int(np.floor(point[2] + .5)) == z
-        self.image.set_image(image, ds.spacing[:2], point[:2] if show_point else (0, 0), ds.unit,
-                             fit=self.image.auto_fit)
+        cursor = point[:2] if show_point else (0, 0)
+        if image_key != self._image_key:
+            image = (scalar.slice_image('XY', z, frame=t) if flim else
+                     composite_slice([ds.volume(t, c)[z] for c in channels], states))
+            self.image.set_image(image, ds.spacing[:2], cursor, ds.unit,
+                                 fit=self._dataset_id != id(ds) or self.image.auto_fit)
+            self._dataset_id, self._image_key = id(ds), image_key
+        else:
+            self.image.set_cursor_position(cursor)
         from weiview.measurements.calibration_core import can_convert_units
         calibrated = 'X' in ds.spatial_provenance.get('calibrated_axes', 'XYZ')
         self.image.scale_unit = ds.unit if calibrated and (can_convert_units(ds.unit, 'm') or ds.unit == 'pm') else ''
@@ -232,10 +295,8 @@ class StatisticsOverview(QtWidgets.QSplitter):
             item.setVisible(show_point)
         if show_point and not self.image.auto_fit:
             self.image.centerOn(*[(v + .5) * s for v, s in zip(point[:2], ds.spacing[:2])])
-        mode = 'FLIM' if flim else ' + '.join(f'C{i+1}' for i in channels if host.channels[i]['visible']) or '通道隐藏'
-        total = host.table.selectionModel().selectedRows()
         ident = ''
-        if total:
-            row = host.stats_model.row_record(host.stats_proxy.source_row(total[0]))
-            ident = f"   ·   ID {row['id']}" if len(total) == 1 and 'id' in row else f'   ·   选中 {len(total)}'
+        if self.selected_count:
+            ident = (f'   ·   ID {self.selected_id}' if self.selected_count == 1 and self.selected_id is not None
+                     else f'   ·   选中 {self.selected_count}')
         self.caption.setText(f'XY   ·   {mode}   ·   Z {z+1} / {ds.shape[-3]}   ·   T {t+1}{ident}')

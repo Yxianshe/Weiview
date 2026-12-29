@@ -3,6 +3,7 @@
   "version": "0.468.0",
   "source": "https://raw.githubusercontent.com/lucide-icons/lucide/0.468.0/",
   "license": "ISC",
+  "license_notice": "LICENSE",
   "variant": "outline",
   "viewBox": "0 0 24 24",
   "stroke_width": 2,
@@ -31,6 +32,8 @@
     "trash-2",
     "arrow-left",
     "arrow-right",
+    "undo-2",
+    "redo-2",
     "layout-grid",
     "palette",
     "file-down",
@@ -45,5 +48,33 @@
     "chevron-up",
     "check"
   ],
-  "application_brand": "weiview.svg: original cube/cell identity, separate from functional icons"
+  "files": "Each Lucide icon name above resolves to <name>.svg. Dark editor indicators use dark/check.svg, dark/chevron-up.svg and dark/chevron-down.svg. Agent title bar assets are listed in agent-titlebar-icons.json.",
+  "theme_variants": {
+    "detail_color": "#1678d3",
+    "purpose": "Highlight the active part of a control. The folder opening extends to the base and the camera lens is enlarged for small sizes.",
+    "files": ["camera.svg", "save.svg", "focus.svg", "clapperboard.svg", "chart-scatter.svg", "palette.svg", "blend.svg", "sliders-horizontal.svg", "folder-open.svg"]
+  },
+  "exceptions": {
+    "source": "Original Weiview workbench controls, using the same 24 px grid and rounded outlines. These are not upstream Lucide assets.",
+    "library-images.svg": "Distinguish the image collection from grid layout.",
+    "folder-stack.svg": "Import images from a single directory along Z.",
+    "folder-time.svg": "Pair two image directories by time without concatenating Z.",
+    "volume.svg": "Show layers inside a volume, distinct from a wireframe.",
+    "statistics.svg": "Distinguish the statistics table and distribution view from Vantage scatter plots.",
+    "section-slice.svg": "Identify a single optical section within the stack.",
+    "section-ortho.svg": "Match the arrangement of the three linked sections.",
+    "flim.svg": "A three-blade aperture and focal spot for intensity and lifetime pairing, separate from the gallery palette.",
+    "spots.svg": "Show detections of different sizes.",
+    "surface.svg": "Show a continuous segmented surface with contours.",
+    "cells.svg": "Represent a cell boundary and nucleus.",
+    "filaments.svg": "Represent curved biological branches and their endpoints.",
+    "view-xy.svg": "Highlight the XY face of the same camera cube.",
+    "view-xz.svg": "Highlight the XZ face of the same camera cube.",
+    "view-yz.svg": "Highlight the YZ face of the same camera cube.",
+    "view-reset.svg": "Restore the camera around its focal point.",
+    "roi.svg": "Distinguish non-destructive region selection from cutting data.",
+    "roi-clear.svg": "Clear the region without implying removal of a scene object.",
+    "agent-chat.svg": "Distinguish the interactive assistant from help."
+  },
+  "application_brand": "weiview-cube-cell-v2.svg and weiview-cube-cell-v2-small.svg: original cube/cell identity, separate from functional icons"
 }

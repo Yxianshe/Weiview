@@ -2,6 +2,19 @@
 from PyQt5 import QtCore,QtWidgets
 
 
+class ScenePanel(QtWidgets.QWidget):
+    """Give the tree an extra row on short displays without changing split sizes."""
+    def __init__(self):
+        super().__init__()
+        from weiview.app.widgets import heading
+        self.setObjectName('ScenePanel')
+        self.title = heading('场景与对象')
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.title.setVisible(self.height() >= 245)
+
+
 class SceneTree(QtWidgets.QTreeWidget):
     colorRequested=QtCore.pyqtSignal(int)
 

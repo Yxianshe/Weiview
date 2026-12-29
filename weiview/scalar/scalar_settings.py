@@ -140,7 +140,7 @@ def _signal(d, layout, presets, opacity):
         _row(layout, name, slider, field)
     d.threshold_slider, d.gamma_slider, d.opacity_slider = (d._sliders[f] for f in (d.threshold, d.gamma, d.opacity))
     d.brightness_rgb = QtWidgets.QCheckBox('强度同时调亮度')
-    d.brightness_rgb.setToolTip('关闭时保留纯伪彩，强度只调透明度。')
+    d.brightness_rgb.setToolTip('开启后，切片按强度调整颜色亮度，不透明度单独控制。关闭后保留纯伪彩，强度只调透明度。')
     d.positive_only = QtWidgets.QCheckBox('仅显示正值')
     _row(layout, '', d.brightness_rgb, d.positive_only)
     layout.addWidget(d.intensity_histogram)

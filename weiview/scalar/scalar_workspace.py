@@ -315,20 +315,41 @@ class ScalarWorkspace(QtWidgets.QWidget):
         d=self.controller
         return self.enabled.isChecked() and d.result is not None and self.host.current_frame==self.frame
 
-    def slice_key(self):
-        if not self.matches():return None
-        return (id(self.controller.data),repr(self.controller.result['config']),
+    def slice_key(self, frame=None):
+        # Only an explicit statistics request may sample another time point.
+        # During a timeline change the current slice and readout must still agree.
+        if frame is None:
+            if not self.matches():return None
+            frame=self.frame
+        d=self.controller
+        if not self.enabled.isChecked() or d.result is None:return None
+        if frame!=self.frame:
+            series=d.data.get('time_series')
+            if not series or not 0<=frame<len(series['values']):return None
+        return (id(d.data),frame,repr(d.result['config']),
                 self.host.channels[self.channel].get('visible',True),self.host.view.scene_appearance['volume_visible'])
 
-    def slice_image(self,plane,index):
+    def _time_data(self,frame):
+        data=self.controller.data
+        return dict(data,intensity=self.host.dataset.volume(frame,self.channel),
+                    lifetime=data['time_series']['values'][frame],mask_frame=frame)
+
+    def slice_image(self,plane,index,*,frame=None):
+        """Render just the requested section, leaving the active volume and timeline intact."""
         from weiview.scalar.scalar_slices import scalar_slice
-        result=self.controller.result
-        image=scalar_slice(self.controller.data,result['config'],plane,index,exclusion=result['exclusion'])
+        d=self.controller
+        data,config,exclusion=d.data,d.result['config'],d.result['exclusion']
+        if frame is not None and frame!=self.frame:
+            from weiview.scalar.scalar_mask import ScalarExclusion
+            data=self._time_data(frame)
+            exclusion=ScalarExclusion(data['intensity'].shape,config.get('excluded_regions',()),frame)
+        image=scalar_slice(data,config,plane,index,exclusion=exclusion)
         if not self.host.channels[self.channel].get('visible',True) or not self.host.view.scene_appearance['volume_visible']:image[:]=0
         return image
 
     def refresh_sections(self):
         if self.host.pages.currentWidget() is self.host.sections:self.host.sections.refresh(force=False)
+        elif self.host.pages.currentWidget() is self.host.stats:self.host.stats_overview.draw_image()
 
     def ready_for_capture(self):
         d=self.controller
@@ -422,8 +443,7 @@ class ScalarWorkspace(QtWidgets.QWidget):
                 if d.result is not None:
                     d.pair_config=dict(d.result['config'])
                 self.frame=d.reference_frame=t
-                d.data=dict(d.data,intensity=self.host.dataset.volume(t,self.channel),
-                            lifetime=values[t],mask_frame=t)
+                d.data=self._time_data(t)
                 d.result=None
                 d._projection_cache=None
                 self.refresh_sources()

@@ -40,7 +40,9 @@ def _number(value):
 
 
 def _column(rows, key):
-    return np.array([float(row[key]) if _number(row.get(key)) else np.nan for row in rows])
+    # Finite checks run once on the complete NumPy column inside set_data.
+    return np.fromiter((v if type(v) in (int, float) or _number(v) else np.nan
+                        for v in (row.get(key) for row in rows)), dtype=float, count=len(rows))
 
 
 def _unit(rows):
@@ -166,6 +168,7 @@ class VantagePlot(QtWidgets.QWidget):
         self._group_ticklabels = ()
         self.canvas.setToolTip('')
         self._pick_points = np.empty((0, 2))
+        self.table_axes = None
         self.displayed_indices = np.empty(0, dtype=np.intp)
         self.valid_count = self.displayed_count = 0
         self.trajectory_count = 0
@@ -236,12 +239,15 @@ class VantagePlot(QtWidgets.QWidget):
         self.status.setText(f'有效 {self.valid_count:,} / {total:,} · 过滤 {total-self.valid_count:,}'
                             f' · 显示 {self.displayed_count:,}' + (' · ' + extra if extra else ''))
 
-    def set_data(self, mode, rows, *, x=None, y=None, z=None, color=None, size=None, bins=32, track_lines=False):
+    def set_data(self, mode, rows, *, x=None, y=None, z=None, color=None, size=None, bins=32,
+                 track_lines=False, table_context=None):
         """Render canonical rows; scalar fields must be finite real numbers.
 
         Histogram/box use x; scatter uses x/y[/z]. Time accepts already reduced
         rows, defaults to _v_frame/value, displays frame+1, and breaks gaps.
         Selected color/size fields participate in scatter's complete-row filter.
+        A single-source table may supply (unit, kind) without duplicating record
+        dictionaries. Its full XY columns remain available for selection marks.
         """
         if mode not in _MODES:
             raise ValueError('Unknown Vantage plot mode: ' + str(mode))
@@ -273,8 +279,14 @@ class VantagePlot(QtWidgets.QWidget):
             valid &= (frames >= 0) & (frames == np.floor(frames))
         indices = np.flatnonzero(valid)
         self.valid_count = self.displayed_count = len(indices)
-        unit = _unit(rows)
-        self._kinds = {str(row.get('_v_kind', '')).lower() for row in rows}
+        if table_context is None:
+            unit = _unit(rows)
+            self._kinds = {str(row.get('_v_kind', '')).lower() for row in rows}
+        else:
+            unit, kind = table_context
+            self._kinds = {kind}
+            if mode == 'scatter':
+                self.table_axes = columns[x], columns[y]
         extra = '混合单位，原值未换算' if unit.startswith('混合单位') else ''
         if not len(indices):
             self._empty('无完整有限数值')
@@ -285,7 +297,8 @@ class VantagePlot(QtWidgets.QWidget):
                 self.axes.set_title(_TITLES[mode], fontsize=11, pad=10)
             if mode == 'histogram':
                 edges = np.histogram_bin_edges(columns[x][indices], bins=int(bins))
-                for n, (group, members) in enumerate(_groups(rows, indices).items()):
+                groups = _groups(rows, indices) if table_context is None else {'未分组': indices}
+                for n, (group, members) in enumerate(groups.items()):
                     self.axes.hist(columns[x][members], bins=edges, label=group, alpha=.72,
                                    color=_SERIES[n % len(_SERIES)], edgecolor='none')
                 self._labels(x=_label(x, unit, self._kinds), y='数量')
@@ -338,6 +351,9 @@ class VantagePlot(QtWidgets.QWidget):
                 delta = abs(lo)*.05 or .5
                 lo, hi = lo-delta, hi+delta
             kwargs.update(c=columns[color][self.displayed_indices], cmap='viridis', norm=Normalize(lo, hi))
+        elif self.table_axes is not None and not track_lines:
+            # A uniform, zero-width edge lets Agg reuse one marker at all positions.
+            kwargs.update(color=_SERIES[0], edgecolors='face', linewidths=0)
         else:
             groups = list(_groups(rows, indices))
             palette = {group: _SERIES[i % len(_SERIES)] for i, group in enumerate(groups)}
@@ -364,7 +380,7 @@ class VantagePlot(QtWidgets.QWidget):
             bar.set_label(_wrap_label(_label(color, unit, self._kinds), 30))
             if np.ptp(columns[color][indices]) == 0:
                 bar.set_ticks([columns[color][indices[0]]])
-        else:
+        elif self.table_axes is None:
             handles[:0] = [Line2D([], [], linestyle='', marker='o', color=c, label=name)
                            for name, c in palette.items()]
         if handles:

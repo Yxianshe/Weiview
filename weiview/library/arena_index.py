@@ -1,4 +1,4 @@
-"""Qt-free Arena discovery and real, bounded first-plane previews.
+"""Qt-free Arena discovery and real, bounded single-plane previews.
 
 Pixel loaders intentionally do not call load_dataset: that API materializes
 compressed volumes. See docs/ARENA_INDEX.md for supported streaming layouts.
@@ -185,12 +185,14 @@ def _plane_bytes(shape, dtype, axes, limit):
     _bound(shape[axes.index("Y")] * shape[axes.index("X")] * np.dtype(dtype).itemsize, limit)
 
 
-def _selection(axes):
-    selected = ", ".join(f"{a}=0" for a in "TCZ" if a in axes)
-    return f"XY slice ({selected or '2D'}); first plane, percentile grayscale"
+def _selection(axes, z=0):
+    # These values are shown in the library tooltip. Match the slice sliders.
+    selected = ", ".join(f"{a}={z + 1 if a == 'Z' else 1}" for a in "TCZ" if a in axes)
+    layer = "中间层" if z else "首层"
+    return f"XY 预览（{selected or '2D'}） · {layer} · 百分位灰度"
 
 
-def _npy(path, limit, cancel):
+def _npy(path, limit, cancel, middle):
     _check_cancel(cancel)
     with path.open("rb") as stream:
         shape, _, dtype = _npy_header(stream, cancel)
@@ -203,10 +205,11 @@ def _npy(path, limit, cancel):
     _plane_bytes(shape, dtype, axes, limit)
     _check_cancel(cancel)
     data = np.load(path, mmap_mode="r", allow_pickle=False, max_header_size=16384)
-    plane = data[tuple(slice(None) if a in "YX" else 0 for a in axes)]
+    z = shape[axes.index("Z")] // 2 if middle and "Z" in axes else 0
+    plane = data[tuple(slice(None) if a in "YX" else z if a=="Z" else 0 for a in axes)]
     if "".join(a for a in axes if a in "YX") == "XY":
         plane = plane.T
-    return plane, list(data.shape), str(data.dtype), metadata.get("unit", "px"), axes, _selection(axes)
+    return plane, list(data.shape), str(data.dtype), metadata.get("unit", "px"), axes, _selection(axes,z)
 
 
 def _npy_header(stream, cancel):
@@ -256,7 +259,7 @@ def _npz_scalar(archive, name, cancel):
     return _text(value)
 
 
-def _npz(path, limit, cancel):
+def _npz(path, limit, cancel, middle):
     _check_cancel(cancel)
     with zipfile.ZipFile(path) as archive:
         axes = _npz_scalar(archive, "axes", cancel)
@@ -280,25 +283,32 @@ def _npz(path, limit, cancel):
             plane = np.frombuffer(buffer, dtype=dtype).reshape(sizes, order="F" if fortran else "C")
             if xy == "XY":
                 plane = plane.T
-    return plane, list(shape), str(dtype), unit if unit is not None else "px", axes, _selection(axes) + "; NPZ streamed data.npy"
+    return plane, list(shape), str(dtype), unit if unit is not None else "px", axes, _selection(axes) + " · NPZ 流式读取"
 
 
-def _tiff(path, limit, cancel):
+def _tiff(path, limit, cancel, middle):
     _check_cancel(cancel)
     with tifffile.TiffFile(path) as handle:
         series = handle.series[0]
         axes = _axes(series.shape, series.dtype, series.axes)
-        page = series.pages[0]
+        z = series.shape[axes.index("Z")] // 2 if middle and "Z" in axes else 0
+        # Series page order follows all leading dimensions, including C in ZCYX.
+        page_number = z * math.prod(series.shape[axes.index("Z")+1:-2]) if z else 0
+        page = series.pages[page_number]
+        if page is None:
+            raise ValueError("TIFF preview page is missing")
         if len(page.shape) != 2 or page.axes not in ("YX", "XY"):
             raise ValueError("TIFF preview requires a single scalar 2D page; volume pages and RGB sample axes unsupported")
         if set(axes[-2:]) != {"Y", "X"} or tuple(series.shape[-2:]) != tuple(page.shape):
             raise ValueError("TIFF XY axes span multiple pages; a bounded single-page XY preview is unsupported")
         _plane_bytes(series.shape, series.dtype, axes, limit)
         _bound(math.prod(page.shape) * page.dtype.itemsize, limit, "TIFF decoded page")
-        if page.is_tiled:
-            segment = page.tilewidth * page.tilelength * page.tiledepth * page.samplesperpixel * page.dtype.itemsize
+        # tifffile can return a TiffFrame sharing layout but not offsets with its keyframe.
+        layout = page.keyframe
+        if layout.is_tiled:
+            segment = layout.tilewidth * layout.tilelength * layout.tiledepth * layout.samplesperpixel * page.dtype.itemsize
         else:
-            segment = min(page.rowsperstrip, page.imagelength) * page.imagewidth * page.samplesperpixel * page.dtype.itemsize
+            segment = min(layout.rowsperstrip, layout.imagelength) * layout.imagewidth * layout.samplesperpixel * page.dtype.itemsize
         _bound(segment, limit, "TIFF decoded tile/strip")
         _bound(sum(page.databytecounts), limit, "TIFF encoded page segments")
         file_size = path.stat().st_size
@@ -314,7 +324,7 @@ def _tiff(path, limit, cancel):
         if axes[-2:] == "XY":
             plane = plane.T
         _check_cancel(cancel)
-        return plane, list(series.shape), str(series.dtype), unit, axes, _selection(axes) + "; TIFF page=0"
+        return plane, list(series.shape), str(series.dtype), unit, axes, _selection(axes, z) + f" · TIFF 第 {page_number+1} 页"
 
 
 def _ims_extent(group, fallback):
@@ -328,7 +338,7 @@ def _ims_extent(group, fallback):
     return shape
 
 
-def _ims(path, limit, cancel):
+def _ims(path, limit, cancel, middle):
     import h5py
 
     _check_cancel(cancel)
@@ -371,9 +381,10 @@ def _ims(path, limit, cancel):
                 failures.append(str(exc))
                 continue
             _check_cancel(cancel)
-            plane = pixels[0, :shape[1], :shape[2]]
+            z = shape[0] // 2 if middle else 0
+            plane = pixels[z, :shape[1], :shape[2]]
             _check_cancel(cancel)
-            return plane, source_shape, str(pixels.dtype), unit, "TCZYX", _selection("TCZYX") + f"; IMS {level}"
+            return plane, source_shape, str(pixels.dtype), unit, "TCZYX", _selection("TCZYX", z) + f" · IMS {level}"
         raise ValueError("No bounded Imaris 2D preview: " + "; ".join(failures or ["missing resolution data"]))
 
 
@@ -393,6 +404,9 @@ def _rgb(plane, max_edge, cancel):
         magnitude = max(float(np.max(np.abs(sample))), 1.0)
         sample = sample / magnitude
         lo, hi = np.percentile(sample, (1, 99.7))
+        if hi == lo:
+            # Sparse signals can occupy less than a percentile of the field.
+            lo, hi = sample.min(), sample.max()
         if hi > lo:
             gray[finite] = (np.clip((values[finite] / magnitude - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)
         elif hi != 0:
@@ -401,9 +415,11 @@ def _rgb(plane, max_edge, cancel):
     return np.repeat(gray[..., None], 3, axis=2)
 
 
-def thumbnail(path, *, max_edge=192, max_plane_bytes=67108864, cancel=None):
-    """Read only the first real XY plane, preflighting decoded page/chunk bytes.
+def thumbnail(path, *, max_edge=192, max_plane_bytes=67108864, cancel=None, middle=False):
+    """Read one XY plane, preflighting decoded page/chunk bytes.
 
+    Middle selects Z//2 at the first channel/time for random-access readers.
+    NPZ always streams just its first plane so it need not inflate the volume.
     No full-volume fallback, projections, Qt, disk thumbnails or object loading.
     Returned shape describes the source, preview describes the selected plane.
     """
@@ -419,7 +435,7 @@ def thumbnail(path, *, max_edge=192, max_plane_bytes=67108864, cancel=None):
     reader = {".npy": _npy, ".npz": _npz, ".tif": _tiff, ".tiff": _tiff, ".ims": _ims}.get(path.suffix.lower())
     if reader is None:
         raise ValueError(f"Unsupported preview dataset format: {path.suffix}")
-    plane, shape, dtype, unit, axes, preview = reader(path, max_plane_bytes, cancel)
+    plane, shape, dtype, unit, axes, preview = reader(path, max_plane_bytes, cancel, middle)
     rgb = _rgb(plane, int(max_edge), cancel)
     description = f"{path.name} | shape={shape} | {dtype} | {unit} | {preview}"
     if project is not None:

@@ -79,7 +79,7 @@ def _unit_interval(values, bounds):
 
 def map_rgba(intensity, lifetime, *, lifetime_range, intensity_range,
              threshold=0, gamma=1, opacity=.65, palette="turbo", reverse=False,
-             positive_only=True, brightness_rgb=True):
+             positive_only=True, brightness_rgb=True, slice_display=False):
     """Return contiguous uint8 RGBA with scalar color and intensity brightness.
 
     Finite intensity > threshold paired with a finite scalar is required.
@@ -91,6 +91,8 @@ def map_rgba(intensity, lifetime, *, lifetime_range, intensity_range,
     brightness * opacity. All channels use np.rint before uint8 conversion.
     brightness_rgb=True also modulates RGB by brightness, preserving the default
     display style. False retains full canonical RGB and only modulates alpha.
+    A flat slice composited by Qt uses intensity once. When it is already
+    in RGB, only the user opacity is applied to nonzero brightness in alpha.
     """
     intensity, lifetime = _arrays(intensity, lifetime, (2, 3))
     lifetime_range = _range(lifetime_range, "lifetime_range")
@@ -121,7 +123,10 @@ def map_rgba(intensity, lifetime, *, lifetime_range, intensity_range,
         colors = cmap(_unit_interval(tau[valid], lifetime_range))
         if brightness_rgb:
             colors[:, :3] *= brightness[:, None]
-        colors[:, 3] = brightness * opacity
+        if slice_display and brightness_rgb:
+            colors[:, 3] = (brightness > 0) * opacity
+        else:
+            colors[:, 3] = brightness * opacity
         output[valid] = np.rint(colors * 255).astype(np.uint8)
     return result
 

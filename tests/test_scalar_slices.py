@@ -21,3 +21,22 @@ def test_depth_and_slab_use_source_z_coordinates():
     rgba=scalar_slice(data,c,'XZ',2)
     assert np.all(rgba[[0,4],:,3]==0)
     assert not np.array_equal(rgba[1,:,:3],rgba[3,:,:3])
+
+
+def test_flat_slice_uses_intensity_once_and_retains_opacity_and_threshold():
+    intensity = np.array([[[0., 5., 10., 28., 100., 150., np.nan, 70.]]])
+    lifetime = np.full_like(intensity, 3.)
+    lifetime[0, 0, -1] = np.nan
+    data = dict(intensity=intensity, lifetime=lifetime, spacing=(1,1,1))
+    params = dict(lifetime_range=(2,4), intensity_range=(10,100), threshold=5,
+                  gamma=1, opacity=.6, palette='turbo', reverse=False, positive_only=True,
+                  brightness_rgb=True)
+    flat = scalar_slice(data, dict(params, z_range=(0,1)), 'XY', 0)
+    volume = map_rgba(intensity, lifetime, **params)[0]
+    np.testing.assert_array_equal(flat[...,:3], volume[...,:3])
+    np.testing.assert_array_equal(flat[0,:,3], [0,0,0,153,153,153,0,0])
+    assert volume[0,3,3] == round(255*.6/5)
+    np.testing.assert_allclose(flat[0,3,:3], flat[0,4,:3]/5, atol=1)
+    np.testing.assert_array_equal(flat[0,4], flat[0,5])
+    off = scalar_slice(data, dict(params, z_range=(0,1), opacity=0), 'XY', 0)
+    assert not off[...,3].any()

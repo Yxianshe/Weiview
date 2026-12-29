@@ -39,6 +39,30 @@ def wait_until(predicate):
     assert predicate()
 
 
+def test_library_uses_one_real_central_plane_and_keeps_sparse_signals(tmp_path, monkeypatch):
+    from weiview.library.arena_browser import thumbnail
+    from weiview.library.arena_index import thumbnail as first_plane
+    data = np.zeros((6, 2, 48, 61), dtype=np.uint16)
+    data[3, 0, 8, 16] = 500
+    data[3, 1, 30, 30] = 900
+    tiff = tmp_path/'sample.ome.tif'
+    tifffile.imwrite(tiff, data, metadata={'axes':'ZCYX'}, photometric='minisblack')
+    np.save(tmp_path/'stack.npy', data[:,0])
+    np.savez_compressed(tmp_path/'stack.npz', data=data[:,0])
+    monkeypatch.setattr(tifffile.TiffPageSeries, 'asarray',
+                        lambda *args, **kwargs: pytest.fail('must not decode the stack'))
+    for path in (tiff, tmp_path/'stack.npy'):
+        assert not first_plane(path)['rgb'].any()
+        result = thumbnail(path)
+        assert 'Z=4' in result['preview'] and '中间层' in result['preview']
+        if path == tiff:
+            assert 'C=1' in result['preview'] and '第 7 页' in result['preview']
+        assert result['rgb'][8,16,0] == 255 and np.count_nonzero(result['rgb']) == 3
+    assert not thumbnail(tmp_path/'stack.npz')['rgb'].any()
+    with pytest.raises(ValueError, match='max_plane_bytes'):
+        thumbnail(tiff, max_plane_bytes=200)
+
+
 def test_sort_tiles_and_select_visible_in_source_order(browser, tmp_path):
     for n, name in enumerate(('a.npy', 'b.npy', 'c.npy'), 1):
         np.save(tmp_path / name, np.ones((n, 8, 9), dtype=np.uint16))

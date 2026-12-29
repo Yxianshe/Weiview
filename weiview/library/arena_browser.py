@@ -22,6 +22,7 @@ def scan_library(roots, **kwargs):
 
 def thumbnail(path, **kwargs):
     from weiview.library.arena_index import thumbnail as preview
+    kwargs.setdefault('middle', True)
     return preview(path, **kwargs)
 
 

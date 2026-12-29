@@ -13,7 +13,7 @@ def scalar_slice(data, config, plane, index, *, exclusion=None):
         from weiview.scalar.scalar_depth import scalar_depth_rgba
         depth=index*data['spacing'][2] if plane=='XY' else np.arange(data['intensity'].shape[0])[:,None]*data['spacing'][2]
         rgba=scalar_depth_rgba(intensity,scalar,depth,depth_range=config['depth_range'],**kwargs)
-    else:rgba=map_rgba(intensity,scalar,**kwargs)
+    else:rgba=map_rgba(intensity,scalar,slice_display=True,**kwargs)
     first,last=config['z_range']
     if plane=='XY':
         if not first<=index<last:rgba[:]=0

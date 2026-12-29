@@ -107,8 +107,8 @@ class WelcomePage(QtWidgets.QWidget):
         self.recent_panel = QtWidgets.QWidget()
         self.recent_panel.hide()
         layout.addWidget(self.recent_panel)
-        self.library_button = self._button('图像库', 'layout-grid', library.trigger)
-        self.folder_button = self._button('导入切片文件夹', 'layers', on_folder)
+        self.library_button = self._button('图像库', 'library-images', library.trigger)
+        self.folder_button = self._button('导入切片文件夹', 'folder-stack', on_folder)
         self.sample_button = self._button('加载快速示例', 'play', on_sample)
         self.help_button = self._button('操作指南  F1', 'circle-help', on_help)
         self.shortcuts_button = self._button('快捷工具  ' + shortcuts.shortcut().toString(),

@@ -14,7 +14,8 @@ _LIGHT = dict(window='#f5f5f5',shell='#fafafa',panel='#ffffff',canvas='#f0f0f0',
               muted='#616161',accent='#0f6cbd',accent_hover='#115ea3',
               accent_soft='#ebf3fc',success='#107c10',success_hover='#0e700e',danger='#c50f1f',
               disabled='#bdbdbd',border_high='#d1d1d1',hover='#f5f5f5',radius=4,control_height=30,
-              brand='#7956df',science_interaction='#0f6cbd')
+              brand='#7956df',science_interaction='#0f6cbd',
+              icon_detail='#116cc1', icon_teal='#007a72', icon_violet='#7141c8')
 _LIGHT.update(on_accent='#ffffff',selection_border='#b4d6fa',command_border='#c9dff5',
     scrollbar='#c2c2c2',workflow_background='#d7e8fc',workflow_text='#12569a',workflow_border='#92b7df',
     image_border='#2c3d55',image_toolbar='#25354c',image_text='#c6d4e6',image_hint='#9eb2cb')
@@ -26,6 +27,7 @@ _DARK = dict(_LIGHT,window='#1e1e2e',shell='#181825',panel='#313244',canvas='#11
     accent_soft='#303851',on_accent='#11111b',success='#a6e3a1',success_hover='#94e2d5',
     danger='#f38ba8',border_high='#585b70',hover='#45475a',radius=5,brand='#cba6f7',
     science_interaction='#89dceb',selection_border='#585b70',command_border='#585b70',
+    icon_detail='#89dceb', icon_teal='#94e2d5', icon_violet='#cba6f7',
     scrollbar='#585b70',workflow_background='#303851',workflow_text='#cdd6f4',workflow_border='#585b70',
     image_border='#313244',image_toolbar='#181825',image_text='#cdd6f4',image_hint='#a6adc8')
 _GRAPHITE = dict(
@@ -37,6 +39,7 @@ _GRAPHITE = dict(
     scrollbar='#536075', workflow_background='#203e63', workflow_text='#e2edff',
     workflow_border='#517fbe', image_border='#343d4d', image_toolbar='#141a24',
     image_well='#080c13', science_interaction='#91d6ff', control_height=28,
+    icon_detail='#67bcff', icon_teal='#56e0d0', icon_violet='#bc9aff',
     image_text='#edf2fa', image_hint='#afbbcf', on_accent='#0a192e',
 )
 DEFAULT_THEME = 'graphite'
@@ -105,7 +108,7 @@ QLabel[heading="true"] {{background:{TOKENS['shell']};font-weight:600;padding:9p
 QWidget#InspectorPanel,QWidget#InspectorBody {{background:{TOKENS['shell']};}}
 QWidget#ScenePanel,QTreeWidget#SceneTree {{background:{TOKENS['canvas']};}}
 QFrame#SceneTools,QWidget#ViewTools {{background:{TOKENS['shell']};border-bottom:1px solid {TOKENS['border']};}}
-QTreeWidget#SceneTree {{padding:5px 4px;border-bottom:1px solid {TOKENS['border']};}}
+QTreeWidget#SceneTree {{padding:2px 4px;border-bottom:1px solid {TOKENS['border']};}}
 QTreeWidget#SceneTree::item:hover {{background:{TOKENS['hover']};}}
 QTreeWidget#SceneTree::item:selected {{background:{TOKENS['accent_soft']};color:{TOKENS['text']};}}
 QFrame#SettingsCard {{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-radius:{TOKENS['radius']+1}px;}}

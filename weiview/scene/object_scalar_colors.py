@@ -52,8 +52,14 @@ def _palette_table(palette,reverse):
 
 def numeric_fields(rows):
     """First-seen real numeric fields, including fields currently all NaN/Inf."""
-    return list(dict.fromkeys(k for row in rows for k,v in row.items()
-        if k not in ('uniform','id','classification') and isinstance(v,Real) and not isinstance(v,(bool,np.bool_))))
+    fields = {}
+    for row in rows:
+        for key, value in row.items():
+            if key in fields or key in ('uniform', 'id', 'classification'):
+                continue
+            if isinstance(value, Real) and not isinstance(value, (bool, np.bool_)):
+                fields[key] = None
+    return list(fields)
 
 
 def normalize_coloring(value):
