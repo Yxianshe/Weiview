@@ -321,6 +321,9 @@ class VolumeView(QtWidgets.QWidget):
         self._transfer_keys = {}
         self._color_keys = {}
         self._opacity_keys = {}
+        self._legend_luts = {}
+        self._display_sigma = 0.
+        self._volume_fill = False
         self._transfer_mapping = None
         self._scalar_input = None
         self.mode = DEFAULT_RENDER_MODE
@@ -395,6 +398,8 @@ class VolumeView(QtWidgets.QWidget):
                 itemsize = _volume_texture_dtype(volumes).itemsize
                 max_voxels = FINE_VOLUME_TEXTURE_BYTES // itemsize
         self.image, self.owner, self.step = prepare_image(volumes, spacing, max_voxels)
+        self.mapper.SetScalarModeToDefault()
+        self._display_sigma = 0.
         self.spacing = spacing
         self.channels = channels
         self.mapper.SetInputData(self.image)
@@ -416,29 +421,13 @@ class VolumeView(QtWidgets.QWidget):
         if self.scalar_result is not None:
             if self.scalar_transfer is not None:self.scalar_transfer(channels)
             return
-        from weiview.rendering.volume_transfer import profile_for
-        profiles=[profile_for(state,self.mode) for state in channels]
+        from weiview.rendering.volume_display import apply_transfer
         self.channels = channels
         before=self.prop.GetMTime()
         for c, state in enumerate(channels):
-            lo, hi = float(state['low']), float(state['high'])
-            hi = max(hi, lo + max(abs(lo)*1e-6, 1e-6))
-            gamma = max(float(state.get('gamma', 1)), 0.05)
-            opacity = float(state.get('opacity', 0.65))
-            color = state['color']
-            key=(lo,hi,gamma,opacity,tuple(color))
-            color_key=(lo,hi,gamma,tuple(color))
-            if self._color_keys.get(c)!=color_key:
-                ctf = vtk.vtkColorTransferFunction()
-                for p in np.linspace(0, 1, 32):
-                    q = float(p**(1 / gamma))
-                    ctf.AddRGBPoint(lo + p*(hi-lo), *(q*x for x in color))
-                self.prop.SetColor(c, ctf)
-                self._color_keys[c]=color_key
-            self._transfer_keys[c]=key
             self.prop.SetComponentWeight(c, 1.0 if state.get('visible', True) else 0.0)
             self.prop.SetScalarOpacityUnitDistance(c, min(self.spacing))
-        self._update_opacity(channels,profiles)
+        apply_transfer(self, channels)
         mapping_changed=self._update_transfer_mapping(channels)
         if self.prop.GetMTime()!=before or mapping_changed:self.request_render()
         self.channelsChanged.emit()
@@ -451,7 +440,7 @@ class VolumeView(QtWidgets.QWidget):
     def update_colorbar(self):
         if self.scalar_result is None and self.channels:
             c=min(self.colorbar_component,len(self.channels)-1)
-            self.legend.set_lookup_table(self.prop.GetRGBTransferFunction(c),self.colorbar_title)
+            self.legend.set_lookup_table(self._legend_luts[c],self.colorbar_title)
 
     def set_display(self,result,*,reset=False):
         from weiview.scalar.lifetime_rendering import set_scalar_display
@@ -468,18 +457,8 @@ class VolumeView(QtWidgets.QWidget):
         axes=self.axes.GetOrientationMarker()
         for axis in 'XYZ':getattr(axes,f'Set{axis}AxisLabelText')(axis)
 
-    def _update_opacity(self,channels,profiles):
-        from weiview.rendering.volume_transfer import opacity_nodes, profile_key
-        for c,(state,profile) in enumerate(zip(channels,profiles)):
-            lo=float(state['low']);hi=max(float(state['high']),lo+max(abs(lo)*1e-6,1e-6))
-            gamma=max(float(state.get('gamma',1)),.05);opacity=float(state.get('opacity',.65))
-            key=(lo,hi,gamma,opacity if profile is None else None,profile_key(profile))
-            if self._opacity_keys.get(c)==key:continue
-            otf=vtk.vtkPiecewiseFunction()
-            for x,alpha in opacity_nodes(lo,hi,gamma,opacity,profile):otf.AddPoint(x,alpha)
-            self.prop.SetScalarOpacity(c,otf);self._opacity_keys[c]=key
-
     def _update_transfer_mapping(self, channels):
+        from weiview.rendering.volume_display import DEPTH_CUE
         # Native LUTs cover the display window rather than the full data range.
         # VTK still supplies data-normalized scalars to computeColor/Opacity;
         # convert only their lookup coordinates, leaving ray samples/gradients
@@ -504,8 +483,10 @@ class VolumeView(QtWidgets.QWidget):
             for name,result,extra in (('Opacity','float',''),('Color','vec4',', float opacity')):
                 marker=f'//VTK::Compute{name}::Dec'
                 opacity=', opacity' if name=='Color' else ''
+                cue = DEPTH_CUE if name == 'Color' else ''
                 wrapper=(f'\n{result} wv{name}(vec4 scalar{extra}{args}) {{\n'
-                         f'  return compute{name}(wvTransferCoordinates(scalar){opacity}{forward});\n}}\n'
+                         f'  {result} wvValue = compute{name}(wvTransferCoordinates(scalar){opacity}{forward});\n'
+                         f'{cue}  return wvValue;\n}}\n'
                          f'#define compute{name} wv{name}\n')
                 shader.AddFragmentShaderReplacement(marker,True,marker+(mapping if name=='Opacity' else '')+wrapper,False)
         self._transfer_mapping=windows
@@ -514,13 +495,14 @@ class VolumeView(QtWidgets.QWidget):
     def set_mode(self, mode):
         from weiview.rendering.render_modes import validate_render_mode
         mode=validate_render_mode(mode)
-        from weiview.rendering.volume_transfer import profile_for
+        from weiview.rendering.volume_display import apply_transfer, select_volume_style
         scalar=self.scalar_result is not None
         self.mode = mode
         if mode == 'mip':
             self.mapper.SetBlendModeToMaximumIntensity()
         else:
             self.mapper.SetBlendModeToComposite()
+        select_volume_style(self)
         if scalar:
             from weiview.scalar.lifetime_rendering import set_scalar_input
             set_scalar_input(self,mode=='mip')
@@ -529,21 +511,31 @@ class VolumeView(QtWidgets.QWidget):
         self._apply_volume_lighting()
         self._apply_scene_compositing()
         self._apply_sampling()
-        if not scalar:
-            self._update_opacity(self.channels,[profile_for(state,mode) for state in self.channels])
+        if not scalar and self.channels:
+            apply_transfer(self, self.channels)
+            self.update_colorbar()
         self.request_render()
 
-    def set_scene_appearance(self, state=None):
+    def set_scene_appearance(self, state=None, *, mode=None):
         from weiview.scene.scene_appearance import normalize_scene_appearance
         state=normalize_scene_appearance(state)
         if state['background']!=self.scene_appearance['background']:
             gradient=state['background']=='gradient'
             self.renderer.SetGradientBackground(gradient)
             self.renderer.SetBackground(*((.055,.065,.075) if gradient else (0.,0.,0.)))
+        refresh_style = state.get('volume_style') != self.scene_appearance.get('volume_style')
         self.scene_appearance=state
+        if mode is None and refresh_style and self.scalar_result is None and self.image is not None:
+            from weiview.rendering.volume_display import apply_transfer, select_volume_style
+            select_volume_style(self)
+            apply_transfer(self, self.channels)
+            self.update_colorbar()
         self.volume.SetVisibility(state['volume_visible'] and self.image is not None)
         if self.frame is not None:self.frame.set_style(state['frame_style'],visible=state['frame_visible'] and self.image is not None)
         self._apply_scene_lights(state)
+        if mode is not None:
+            self.set_mode(mode)
+            return
         self._apply_volume_lighting()
         self._apply_scene_compositing()
         self._apply_sampling()

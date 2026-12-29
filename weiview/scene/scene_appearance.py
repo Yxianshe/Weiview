@@ -16,6 +16,9 @@ def normalize_scene_appearance(value=None):
     if 'volume_lighting' in value:
         from weiview.rendering.volume_lighting import normalize_volume_lighting
         result['volume_lighting'] = normalize_volume_lighting(value['volume_lighting'])
+    if 'volume_style' in value:
+        from weiview.rendering.volume_style import normalize_styles
+        result['volume_style'] = normalize_styles(value['volume_style'])
     for key in ('volume_visible','frame_visible','light_visible'):
         if type(result[key]) is not bool:raise ValueError('场景可见性必须为布尔值。')
     strength=result['light_intensity']

@@ -1469,6 +1469,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if dataset is None:
             self._show_empty_scene()
             return
+        if appearance is None and channels is None and project_path is None and not preserve_measurements:
+            from weiview.rendering.volume_style import new_volume_appearance
+            appearance = new_volume_appearance()
         self.apply_scene_appearance(appearance)
         self.channels=channels or []
         if channels is None and not preserve_measurements:
@@ -1664,54 +1667,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 and self.view.scalar_result is None)
 
     def configure_volume_preset(self):
-        if not self._volume_preset_available():
-            return
-        if self.display_timer.isActive():
-            self.apply_display()
-        from weiview.rendering.volume_lighting_dialog import VolumeLightingDialog
-        from weiview.scene.scene_lights import appearance_with_lights
-
-        view = self.view
-        source, image, frame = self.dataset, view.image, self.current_frame
-        before = (view.mode, copy.deepcopy(view.scene_appearance))
-        displayed = before
-        committed = False
-        dialog = VolumeLightingDialog(*before, parent=self)
-
-        def same_display():
-            return (not self._window_closed and self.dataset is source and view.image is image
-                    and self.current_frame == frame and view.scalar_result is None
-                    and (view.mode, view.scene_appearance) == displayed)
-
-        def show_draft(params):
-            nonlocal displayed
-            if not self._volume_preset_available() or not same_display():
-                dialog.reject()
-                return
-            mode, lighting, camera_light = params
-            state = dict(before[1])
-            if lighting is not None:
-                state['volume_lighting'] = lighting
-            if camera_light:
-                state = appearance_with_lights(state, [dict(id=1, name='相机主光')])
-            view.set_scene_appearance(state)
-            view.set_mode(mode)
-            displayed = (mode, view.scene_appearance)
-
-        dialog.previewRequested.connect(show_draft)
-        try:
-            if dialog.exec_() == QtWidgets.QDialog.Accepted and same_display() and self._volume_preset_available():
-                show_draft(dialog.parameters())
-                self.apply_scene_appearance(displayed[1])
-                self.set_render_mode(displayed[0])
-                if displayed[1].get('lights') != before[1].get('lights'):
-                    self.rebuild_tree()
-                committed = True
-        finally:
-            if not committed and displayed != before and same_display():
-                view.set_scene_appearance(before[1])
-                view.set_mode(before[0])
-            dialog.deleteLater()
+        if self._volume_preset_available():
+            from weiview.rendering.volume_preview import edit_volume_preset
+            edit_volume_preset(self)
 
     def apply_volume_transfer(self,channel,mode,profile):
         from weiview.rendering.volume_transfer import with_profile

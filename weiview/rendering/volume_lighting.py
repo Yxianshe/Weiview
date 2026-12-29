@@ -17,9 +17,9 @@ VOLUME_PRESETS = {
     'mip': ('亮信号 · MIP', 'mip', None),
     'blend': ('透明观察 · Blend', 'blend', None),
     'cells': ('细胞柔光 · Normal Shading', 'shaded',
-              dict(ambient=.49, diffuse=.61, specular=.044, specular_power=22., shadow_mix=.17, shadow_reach=.27)),
+              dict(ambient=.54, diffuse=.87, specular=.12, specular_power=18., shadow_mix=.17, shadow_reach=.23)),
     'shadow': ('柔和阴影 · Shadow', 'shadow',
-               dict(ambient=.37, diffuse=.60, specular=.035, specular_power=24., shadow_mix=.12, shadow_reach=.23)),
+               dict(ambient=.54, diffuse=.90, specular=.13, specular_power=22., shadow_mix=.18, shadow_reach=.28)),
 }
 
 
