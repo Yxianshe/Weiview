@@ -31,32 +31,54 @@ def clear_scalar_input(view):
     view._scalar_input=None
 
 
-def set_scalar_input(view, mip):
-    from weiview.scalar.scalar_mip import MIP_SHADER, mip_volume_input
+def set_mip_clip(view):
+    """Clamp both the peak test and its opacity filter to eligible voxel centers."""
+    image = view.image
+    low, high = np.zeros(3), np.asarray(image.GetDimensions()) - 1
+    if view.mapper.GetCropping():
+        planes = np.asarray(view.mapper.GetCroppingRegionPlanes()).reshape(3, 2)
+        first, last = (planes.T - image.GetOrigin()) / image.GetSpacing()
+        low = np.maximum(low, np.ceil(first - 1.e-6))
+        high = np.minimum(high, np.floor(last + 1.e-6))
+    uniforms = view.volume.GetShaderProperty().GetFragmentCustomUniforms()
+    uniforms.SetUniform3f('wvCropLow', low)
+    uniforms.SetUniform3f('wvCropHigh', high)
 
-    result=view.scalar_result
-    rgba=result['rgba']
-    previous=view._scalar_input
-    if previous is not None and previous[0] is result and previous[1]==mip:
+
+def set_scalar_input(view, mip, *, preview=False):
+    from weiview.scalar.scalar_mip import MIP_SHADER, mip_grid, mip_roi
+
+    result = view.scalar_result
+    roi = None
+    if mip and result['mip_step_xy'] > 1 and view.mapper.GetCropping() and not preview:
+        roi = mip_roi(result, view.mapper.GetCroppingRegionPlanes())
+    previous = view._scalar_input
+    if previous is not None and previous[0] is result and previous[1:] == (mip, roi):
+        if mip:
+            set_mip_clip(view)
         return
-    had_mip=previous is not None and previous[1]
+    had_mip = previous is not None and previous[1]
     if had_mip and not mip:
         clear_scalar_input(view)
-    owner=rgba
-    view.spacing=result['spacing']
+    owner = result['rgba']
+    origin = result['origin']
+    view.spacing = result['spacing']
     if mip:
-        owner=mip_volume_input(result)
-        x,y,z=result['source_spacing']
-        step=result['mip_step_xy']
-        view.spacing=(x*step,y*step,z)
+        owner, view.spacing, origin, step = mip_grid(result, roi)
+        result['mip_display_step'] = step
+        result['mip_display_roi'] = roi
         if not had_mip:
-            shader=view.volume.GetShaderProperty()
-            for marker,code in MIP_SHADER.items():
-                shader.AddFragmentShaderReplacement(marker,True,code,False)
-    view.owner=owner
-    view.image=_color_image(owner,view.spacing,result['origin'])
+            shader = view.volume.GetShaderProperty()
+            for marker, code in MIP_SHADER.items():
+                shader.AddFragmentShaderReplacement(marker, True, code, False)
+    view.owner = owner
+    view.image = _color_image(owner, view.spacing, origin)
     view.mapper.SetInputData(view.image)
-    view._scalar_input=(result,mip)
+    view._scalar_input = (result, mip, roi)
+    if mip:
+        set_mip_clip(view)
+    if mip and previous is not None and previous[0] is result:
+        view.scalarGridChanged.emit(result)
 
 
 class LifetimeVolumeView(VolumeView):

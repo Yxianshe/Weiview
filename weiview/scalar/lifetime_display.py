@@ -131,20 +131,24 @@ def map_rgba(intensity, lifetime, *, lifetime_range, intensity_range,
     return result
 
 
-def map_volume_rgba(intensity, lifetime, config, spacing_z, step, exclusion):
-    """Map the selected spatial grid with the same color and mask in every mode."""
-    first,last=config['z_range']
-    signal=intensity[first:last,::step,::step]
-    values=lifetime[first:last,::step,::step]
-    kwargs={key:config[key] for key in ('lifetime_range','intensity_range','threshold','gamma','opacity',
-                                      'palette','reverse','positive_only','brightness_rgb')}
-    if config['color_mode']=='scalar_depth':
+def map_display_samples(signal, values, config, depth):
+    """Color already paired samples at their absolute source Z positions."""
+    kwargs = {key: config[key] for key in ('lifetime_range', 'intensity_range', 'threshold', 'gamma',
+                                          'opacity', 'palette', 'reverse', 'positive_only', 'brightness_rgb')}
+    if config['color_mode'] == 'scalar_depth':
         from weiview.scalar.scalar_depth import scalar_depth_rgba
-        depths=(np.arange(first,last)*spacing_z)[:,None,None]
-        rgba=scalar_depth_rgba(signal,values,depths,depth_range=config['depth_range'],**kwargs)
-    else:
-        rgba=map_rgba(signal,values,**kwargs)
-    if exclusion is not None:exclusion.clear_volume(rgba,first,step)
+        return scalar_depth_rgba(signal, values, depth, depth_range=config['depth_range'], **kwargs)
+    return map_rgba(signal, values, **kwargs)
+
+
+def map_volume_rgba(intensity, lifetime, config, spacing_z, step, exclusion):
+    """Map the preview grid used for translucent and illuminated volumes."""
+    first, last = config['z_range']
+    grid = (slice(first, last), slice(None, None, step), slice(None, None, step))
+    depths = (np.arange(first, last) * spacing_z)[:, None, None]
+    rgba = map_display_samples(intensity[grid], lifetime[grid], config, depths)
+    if exclusion is not None:
+        exclusion.clear_volume(rgba, first, step)
     return rgba
 
 

@@ -42,10 +42,10 @@ class ScalarExclusion:
         self.planes = tuple((start, stop, rasterize_region(vertices, shape[1:]))
                             for time, start, stop, vertices in regions if time == frame)
 
-    def exclude(self, valid, z):
+    def exclude(self, valid, z, region=...):
         for start, stop, mask in self.planes:
             if start <= z < stop:
-                valid[mask] = False
+                valid[mask[region]] = False
 
     def clear_volume(self, rgba, first, step):
         stop = first + len(rgba)

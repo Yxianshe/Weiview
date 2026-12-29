@@ -34,6 +34,7 @@ class ScalarWorkspace(QtWidgets.QWidget):
         d=self.controller;d.setWindowFlags(QtCore.Qt.Widget);d.hide()
         self._queued_frame_preview=None;self._active_frame_preview=None
         d.jobFinished.connect(self._finish_frame_preview)
+        host.view.scalarGridChanged.connect(d.show_render_grid)
         d.host_busy=lambda:host.busy
         d.lifetime_roi=lambda:tuple(host.view.roi.bounds) if self.matches() and host.clip_enabled else None
         d.prepare_display=self.prepare_display
@@ -198,7 +199,11 @@ class ScalarWorkspace(QtWidgets.QWidget):
             return None
         record = deepcopy(self.binding_record())
         mip = record['settings']['volume_mode'] == 'brightest'
-        record['xy_step'] = result['mip_step_xy'] if mip else result['step_xy']
+        step = result.get('mip_display_step', result['mip_step_xy']) if mip else result['step_xy']
+        record['xy_step'] = step
+        record['xy_sampling'] = 'native' if step == 1 else ('block_max' if mip else 'stride')
+        if mip and result.get('mip_display_roi') is not None:
+            record['grid_roi_xyz_inclusive'] = result['mip_display_roi']
         return record
 
     def capture_channel_binding(self):

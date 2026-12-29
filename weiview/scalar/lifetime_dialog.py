@@ -621,9 +621,11 @@ class LifetimeDialog(QtWidgets.QDialog):
 
     def show_render_grid(self,result,*,frame=None):
         mip=result['config']['volume_mode']=='brightest'
-        step=result['mip_step_xy'] if mip else result['step_xy']
+        step=result.get('mip_display_step', result['mip_step_xy']) if mip else result['step_xy']
         label='三维 MIP' if mip else '三维预览'
-        grid='原始体素' if step==1 else f'XY 步长 {step}'
+        if mip and result.get('mip_display_roi') is not None:
+            label='ROI · MIP'
+        grid='原始体素' if step==1 else (f'XY {step} × {step} 块内最亮' if mip else f'XY 步长 {step}')
         prefix=f'T {frame+1} · ' if frame is not None else ''
         self.status.setText(f'{prefix}{label} · {grid}')
 

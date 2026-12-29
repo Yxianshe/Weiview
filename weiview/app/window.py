@@ -5944,6 +5944,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             flim['settings']['show_colorbar'] = colorbar_visible
             if section:
                 flim['xy_step'] = 1  # Sections sample the original voxel grid.
+                flim['xy_sampling'] = 'native'
+                flim.pop('grid_roi_xyz_inclusive', None)
         def current():
             return (not self._window_closed and not self.busy and self.image_processing_current(binding)
                 and self.current_frame==frame and self.pages.currentWidget() is page

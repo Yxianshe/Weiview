@@ -257,6 +257,7 @@ class CanvasInteractor(QVTKRenderWindowInteractor):
 
 class VolumeView(QtWidgets.QWidget):
     channelsChanged = QtCore.pyqtSignal()
+    scalarGridChanged = QtCore.pyqtSignal(object)
     frameRendered = QtCore.pyqtSignal(float)
     picked = QtCore.pyqtSignal(float, float, float)
 
@@ -593,6 +594,8 @@ class VolumeView(QtWidgets.QWidget):
     def _settled(self, *_):
         if self.navigation.coasting and self.optimized:return
         self.adaptive.end()
+        if self.mapper.GetCropping() and self.scalar_result is not None and self.scalar_result['mip_step_xy'] > 1:
+            self._refresh_mip_crop()
         self._apply_sampling()
         self.request_render()
 
@@ -686,6 +689,12 @@ class VolumeView(QtWidgets.QWidget):
         self.renderer.GetActiveCamera().SetParallelProjection(enabled)
         self.request_render()
 
+    def _refresh_mip_crop(self):
+        if self.mode == 'mip' and self.scalar_result is not None:
+            # Reuse the overview during a drag, refine once when released.
+            from weiview.scalar.lifetime_rendering import set_scalar_input
+            set_scalar_input(self, True, preview=self.adaptive.active)
+
     def set_crop(self, bounds=None):
         if bounds is None:
             self.mapper.CroppingOff()
@@ -693,6 +702,8 @@ class VolumeView(QtWidgets.QWidget):
             self.mapper.SetCroppingRegionPlanes(*bounds)
             self.mapper.SetCroppingRegionFlagsToSubVolume()
             self.mapper.CroppingOn()
+        self._refresh_mip_crop()
+        self._apply_sampling()
         self.request_render()
 
     def make_actor(self,kind,result,spacing,color):
