@@ -125,3 +125,49 @@ def test_surface_light_selection_material_preview_and_project(host, app, monkeyp
     assert restored._label_shading == host.label_shading.currentData() == 'soft'
     assert material_from_actor(restored) == obj['material']
     assert restored.GetProperty().GetOpacity() == .2175 and not host.errors
+
+
+def test_contact_shadows_follow_surface_view_without_changing_alpha(host, app, tmp_path):
+    from PyQt5 import QtCore
+
+    obj, actor = _load(host, app)
+    view, renderer = host.view, host.view.renderer
+    host.apply_object_material(obj, material_preset('subject', 'surface'))
+    view.selection.set_selection({}, emit=True)
+    camera = view.camera_state()
+    before = capture_view(view, 320, 240, transparent=True)
+    assert not renderer.GetUseSSAO() and not host.surface_shadow.isHidden()
+    assert all(control.isHidden() for control in host.volume_controls)
+    host.surface_shadow.click()
+    host.surface_shadow_size.setValue(9.5)
+    assert renderer.GetUseSSAO() and not view.volume.GetVisibility()
+    expected = np.linalg.norm(np.asarray(host.dataset.shape[-3:]) - 1) * .095
+    assert renderer.GetSSAORadius() == pytest.approx(expected)
+    after = capture_view(view, 320, 240, transparent=True)
+    np.testing.assert_array_equal(before[..., 3], after[..., 3])
+    assert actor.GetProperty().GetOpacity() == 1.
+    view._interacting()
+    assert not renderer.GetUseSSAO()
+    view._settled()
+    assert renderer.GetUseSSAO()
+    np.testing.assert_array_equal(after, capture_view(view, 320, 240, transparent=True))
+    host._apply_slice_roi((0, 1), ((4, 21), (5, 17)))
+    assert renderer.GetSSAORadius() == pytest.approx(expected)
+    host.reset_crop()
+    host.show_volume_button.click()
+    assert not renderer.GetUseSSAO() and view.volume.GetVisibility()
+    assert host.surface_shadow.isHidden() and not any(c.isHidden() for c in host.volume_controls)
+    host.channel_tree_items[0].parent().setCheckState(0, QtCore.Qt.Unchecked)
+    assert renderer.GetUseSSAO() and view.camera_state() == camera
+    path = tmp_path / 'contact.weiview'
+    host.save_to(path)
+    wait(app, lambda: not host.busy and path.is_file())
+    host.surface_shadow.click()
+    assert not renderer.GetUseSSAO()
+    host.load_session(path)
+    wait(app, lambda: not host.busy)
+    assert renderer.GetUseSSAO() and host.surface_shadow_size.value() == 9.5
+    assert host.surface_shadow.isChecked() and not host.errors
+    for invalid in (True, -1, 0, 21, '8', np.nan):
+        with pytest.raises(ValueError):
+            normalize_scene_appearance(dict(surface_shadow_percent=invalid))

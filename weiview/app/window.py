@@ -595,6 +595,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.display_tabs.setObjectName('DisplayTabs')
         self.display_tabs.addTab(self._scroll(channel_panel(self)), '直方图')
         render_card,render_layout=self._settings_card('渲染方式')
+        self.show_volume_button = action_button('重新显示体数据', 'layers')
+        self.show_volume_button.setToolTip('保留场景对象，并按原来的通道设置显示图像。')
+        self.show_volume_button.clicked.connect(self._show_volume)
+        self.show_volume_button.hide()
+        render_layout.addWidget(self.show_volume_button)
         from weiview.rendering.render_modes import RENDER_MODES, RENDER_MODE_LABELS
         self.render_combo=QtWidgets.QComboBox()
         for label,mode in zip(RENDER_MODE_LABELS,RENDER_MODES):self.render_combo.addItem(label,mode)
@@ -634,7 +639,19 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self.label_shading.addItem(label, key)
         self.label_shading.setToolTip('调整标签生成的表面和细胞如何受光。保留原网格、对象编号和测量结果。\n手工构建的曲面和外部模型保留自身法线。')
         form.addRow('标签表面', self.label_shading)
+        self.surface_shadow = QtWidgets.QCheckBox('接触阴影')
+        self.surface_shadow_size = spin(8., 1., 20., 1)
+        self.surface_shadow_size.setSuffix(' %')
+        self.surface_shadow_size.setAccessibleName('接触阴影半径占数据对角线的百分比')
+        for control in (self.surface_shadow, self.surface_shadow_size):
+            control.setToolTip('在不透明表面的接触处和凹陷处添加阴影。半径按完整数据的物理对角线计算。\n拖动和显示体数据时暂停。只影响画面，不能据此判断真实接触。')
+            control.hide()
+        self.surface_shadow.toggled.connect(self.scene_display_edited)
+        self.surface_shadow_size.valueChanged.connect(self.scene_display_edited)
+        form.addRow(self.surface_shadow, self.surface_shadow_size)
         form.addRow('渲染质量',self.volume_quality);form.addRow('光源强度',self.scene_light_intensity)
+        self.volume_controls = (self.render_combo, self.volume_preset_button, self.volume_transfer_button,
+                                self.volume_quality, form.labelForField(self.volume_quality))
         form.addRow('边框样式',self.scene_frame_style)
         form.addRow('背景',self.scene_background)
         render_layout.addLayout(form)
@@ -645,6 +662,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.scene_light_intensity.valueChanged.connect(lambda *_:self.scene_display_edited(light_changed=True))
         from weiview.app.widgets import NoWheelEdits
         self._scene_no_wheel=NoWheelEdits(self)
+        self.surface_shadow_size.installEventFilter(self._scene_no_wheel)
+        self.surface_shadow_size.lineEdit().installEventFilter(self._scene_no_wheel)
         for widget in (self.render_combo,self.scene_rendering,self.label_shading,self.volume_quality,self.scene_light_intensity,self.scene_light_intensity.lineEdit(),self.scene_frame_style,self.scene_background):widget.installEventFilter(self._scene_no_wheel)
         render_layout.addStretch()
         self.display_tabs.addTab(self._scroll(render_card), '三维渲染')
@@ -1122,7 +1141,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if not enabled:self.time_slider.cancel_pending(self.current_frame)
         if not enabled and self.volume_transfer_dialog:self.volume_transfer_dialog.reject()
         self.scene_rendering.setEnabled(enabled)
+        self.show_volume_button.setEnabled(enabled)
         self.label_shading.setEnabled(enabled)
+        self.surface_shadow.setEnabled(enabled)
+        self.surface_shadow_size.setEnabled(enabled and self.surface_shadow.isChecked())
         self.volume_quality.setEnabled(enabled)
         self.auto_range_all_button.setEnabled(enabled and self.dataset is not None)
         self.volume_transfer_button.setEnabled(enabled and self.dataset is not None and self.pages.currentWidget() is self.view and self.view.mode!='mip')
@@ -1576,7 +1598,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
 
     def _volume_grid_changed(self):
         info = self.view.volume_grid_info()
-        show = info is not None and (info['cropped'] or self.view.step > 1)
+        show = info is not None and self.view.scene_appearance['volume_visible'] and (info['cropped'] or self.view.step > 1)
         self.volume_grid_hint.setVisible(show)
         if show:
             size = ' × '.join(map(str, info['stride_xyz']))
@@ -1593,7 +1615,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self.view.set_data([self.dataset.volume(self.current_frame,c) for c in ids],self.dataset.spacing,
                                [self.channels[c] for c in ids],reset,unit=self.dataset.unit,crop=self._crop_planes())
         if self.clip_enabled:self._update_roi_display()
-        if self.view.step>1:self.statusBar().showMessage(self.volume_grid_hint.text()+'。框选较小 ROI 可查看细节。', 6000)
+        if self.view.step > 1 and not self.volume_grid_hint.isHidden():
+            self.statusBar().showMessage(self.volume_grid_hint.text()+'。框选较小 ROI 可查看细节。', 6000)
 
     def channel_selected(self,c,*,reset_thresholds=True,refresh_histogram=True):
         if self._building or self.dataset is None or c<0:return
@@ -3269,7 +3292,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             volume=QtWidgets.QTreeWidgetItem([self.dataset.name or 'Volume'])
             volume.setData(0,QtCore.Qt.UserRole,('scene','volume'))
             volume.setCheckState(0,QtCore.Qt.Checked if appearance['volume_visible'] else QtCore.Qt.Unchecked)
-            volume.setToolTip(0,'体数据显示开关；保留各通道原有选择和颜色。')
+            volume.setToolTip(0,'隐藏体数据后保留各通道的选择和颜色。可在「显示 → 三维渲染」为表面开启接触阴影。')
             volume.setIcon(0,icon('layers'));root.insertChild(0,volume)
             for c,s in enumerate(self.channels):
                 item=QtWidgets.QTreeWidgetItem([self.channel_combo.itemText(c)])
@@ -3387,6 +3410,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.update_scene_commands()
         self._sync_light_handles()
 
+    def _show_volume(self):
+        if self.dataset is not None and self.channel_tree_items:
+            self.channel_tree_items[0].parent().setCheckState(0, QtCore.Qt.Checked)
+
     def apply_scene_appearance(self,state=None):
         self.view.set_scene_appearance(state)
         state=self.view.scene_appearance
@@ -3399,6 +3426,15 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
             self.scene_light_intensity.setValue(state['light_intensity'])
             self.scene_frame_style.setCurrentIndex(self.scene_frame_style.findData(state['frame_style']))
             self.scene_background.setCurrentIndex(self.scene_background.findData(state['background']))
+        with QtCore.QSignalBlocker(self.surface_shadow), QtCore.QSignalBlocker(self.surface_shadow_size):
+            self.surface_shadow.setChecked('surface_shadow_percent' in state)
+            self.surface_shadow_size.setValue(state.get('surface_shadow_percent', 8.))
+        self.surface_shadow_size.setEnabled(not self.busy and self.surface_shadow.isChecked())
+        for control in (self.show_volume_button, self.surface_shadow, self.surface_shadow_size):
+            control.setVisible(not state['volume_visible'])
+        for control in self.volume_controls:
+            control.setVisible(state['volume_visible'])
+        self._volume_grid_changed()
         self.scene_light_intensity.setEnabled(self.dataset is not None and ('lights' not in state or bool(state['lights'])))
         self.scene_light_intensity.setToolTip('默认光照或首个自定义光源的强度。对光照体渲染和启用光照的对象生效。')
         if self.light_manipulator:self.light_manipulator.sync()
@@ -3409,6 +3445,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                    frame_style=self.scene_frame_style.currentData(),background=self.scene_background.currentData())
         if 'label_shading' in before or self.label_shading.currentData() != 'facets':
             state['label_shading'] = self.label_shading.currentData()
+        self.surface_shadow_size.setEnabled(not self.busy and self.surface_shadow.isChecked())
+        if self.surface_shadow.isChecked():
+            state['surface_shadow_percent'] = self.surface_shadow_size.value()
+        else:
+            state.pop('surface_shadow_percent', None)
         if light_changed:
             from weiview.scene.scene_lights import edit_first_light
             state=edit_first_light(state,intensity=self.scene_light_intensity.value())
@@ -3442,7 +3483,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 if key=='light':
                     from weiview.scene.scene_lights import edit_first_light
                     state=edit_first_light(self.view.scene_appearance,enabled=enabled)
-                self.view.set_scene_appearance(state)
+                self.apply_scene_appearance(state)
                 if self.pages.currentWidget() is self.sections:self.sections.refresh(force=False)
         elif kind=='light':
             from weiview.scene.scene_lights import appearance_with_lights, lights_from_appearance
@@ -3777,7 +3818,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 self.editor_tabs.setCurrentIndex(0)
                 control = self.scene_light_settings_button if data[0]=='light' else {
                     'light':self.scene_light_intensity, 'frame':self.scene_frame_style,
-                    'volume':self.render_combo}.get(data[1])
+                    'volume':self.show_volume_button if self.render_combo.isHidden() else self.render_combo}.get(data[1])
                 if control is not None:
                     self.display_tabs.setCurrentIndex(1)
                     self.display_tabs.currentWidget().ensureWidgetVisible(control)

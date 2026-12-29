@@ -24,6 +24,11 @@ def normalize_scene_appearance(value=None):
         if not isinstance(value['label_shading'], str) or value['label_shading'] not in dict(LABEL_SHADING):
             raise ValueError('不支持的标签表面着色方式。')
         result['label_shading'] = value['label_shading']
+    if 'surface_shadow_percent' in value:
+        radius = value['surface_shadow_percent']
+        if type(radius) not in (int, float) or not 1 <= radius <= 20:
+            raise ValueError('接触阴影半径须为数据对角线的 1% 至 20%。')
+        result['surface_shadow_percent'] = float(radius)
     for key in ('volume_visible','frame_visible','light_visible'):
         if type(result[key]) is not bool:raise ValueError('场景可见性必须为布尔值。')
     strength=result['light_intensity']

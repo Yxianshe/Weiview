@@ -593,7 +593,9 @@ class VolumeView(QtWidgets.QWidget):
         self.request_render()
 
     def _apply_sampling(self):
+        from weiview.rendering.surface_lighting import apply_contact_shadows
         from weiview.scene.scene_appearance import QUALITY_STEPS
+        apply_contact_shadows(self)
         # Secondary shadow rays dominate interactive cost. Keep normal
         # gradient lighting while moving, and restore the selected shadow
         # shader when settled/captured without changing its saved mode.
