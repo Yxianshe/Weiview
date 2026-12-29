@@ -103,7 +103,11 @@ def object_visibility(objects,frame):
     return visible
 
 
-def video_pixel_format(suffix, high_fidelity_color=False):
+def video_pixel_format(suffix, high_fidelity_color=False, lossless_rgb=False):
+    if lossless_rgb:
+        if suffix != '.mp4' or high_fidelity_color:
+            raise ValueError('RGB 无损仅支持 MP4，请单独选择一种色彩模式。')
+        return 'gbrp'  # Decoded planar RGB, not the packed rgb24 encoder input.
     if suffix == '.mp4':
         return 'yuv444p' if high_fidelity_color else 'yuv420p'
     if suffix == '.avi':
@@ -111,16 +115,22 @@ def video_pixel_format(suffix, high_fidelity_color=False):
     return None
 
 
-def _video_command(encoder, suffix, width, height, fps, high_fidelity_color):
-    fmt = video_pixel_format(suffix, high_fidelity_color)
-    codec = (['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18'] if suffix == '.mp4'
-             else ['-c:v', 'mjpeg', '-q:v', '2'])
+def _video_command(encoder, suffix, width, height, fps, high_fidelity_color, lossless_rgb=False):
+    fmt = video_pixel_format(suffix, high_fidelity_color, lossless_rgb)
+    if lossless_rgb:
+        # Avoid the lossy RGB -> YUV -> RGB conversion, even at CRF zero.
+        fmt = 'rgb24'
+        codec = ['-c:v', 'libx264rgb', '-preset', 'veryfast', '-crf', '0']
+    elif suffix == '.mp4':
+        codec = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12' if high_fidelity_color else '18']
+    else:
+        codec = ['-c:v', 'mjpeg', '-q:v', '2']
     return [encoder, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo',
             '-pixel_format', 'rgb24', '-video_size', f'{width}x{height}', '-framerate',
             str(fps), '-i', 'pipe:0', '-an', *codec, '-pix_fmt', fmt]
 
 
-def encoded_frame_sample(pixels, suffix, fps, *, high_fidelity_color=False):
+def encoded_frame_sample(pixels, suffix, fps, *, high_fidelity_color=False, lossless_rgb=False):
     """Round-trip a single output-sized image through the selected encoder."""
     if suffix in ('.png', '.tif', '.tiff'):
         return pixels
@@ -131,7 +141,7 @@ def encoded_frame_sample(pixels, suffix, fps, *, high_fidelity_color=False):
     if not encoder:
         raise ValueError('未找到 FFmpeg')
     height, width = pixels.shape[:2]
-    command = _video_command(encoder, suffix, width, height, fps, high_fidelity_color)
+    command = _video_command(encoder, suffix, width, height, fps, high_fidelity_color, lossless_rgb)
     options = dict(capture_output=True, check=True, timeout=30,
                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     try:
@@ -143,6 +153,8 @@ def encoded_frame_sample(pixels, suffix, fps, *, high_fidelity_color=False):
                                   '-c:v', 'rawvideo', '-threads', '1', '-f', 'rawvideo', 'pipe:1'],
                                  input=encoded, **options).stdout
     except subprocess.CalledProcessError as exc:
+        if lossless_rgb and b'libx264rgb' in exc.stderr:
+            raise RuntimeError('请检查 FFmpeg 的 libx264rgb 支持，或改用 PNG 序列保存无损画面。') from exc
         raise RuntimeError(exc.stderr.decode('utf-8', errors='replace').strip()) from exc
     return np.frombuffer(decoded, dtype=np.uint8).reshape(pixels.shape)
 
@@ -189,12 +201,12 @@ class FrameWriter:
     GIF/TIFF/PNG work without FFmpeg; MP4/AVI require it on PATH.
     Transparent output requires exact uint8 RGBA and PNG or TIFF.
     """
-    def __init__(self,path,width,height,count,fps,*,loop=True,transparent=False,high_fidelity_color=False):
+    def __init__(self,path,width,height,count,fps,*,loop=True,transparent=False,high_fidelity_color=False,lossless_rgb=False):
         self.path=Path(path);self.kind=self.path.suffix.lower()
         if self.kind not in ('.gif','.mp4','.avi','.tif','.tiff','.png'):raise ValueError('不支持的动画格式')
         if high_fidelity_color and self.kind != '.mp4':
             raise ValueError('高保真色彩仅用于 MP4')
-        self.video_format = video_pixel_format(self.kind, high_fidelity_color)
+        self.video_format = video_pixel_format(self.kind, high_fidelity_color, lossless_rgb)
         self.transparent=bool(transparent);self.channels=4 if self.transparent else 3
         if self.transparent and self.kind not in ('.png','.tif','.tiff'):
             raise ValueError('透明动画仅支持 PNG 或 TIFF 序列')
@@ -221,7 +233,7 @@ class FrameWriter:
             elif self.kind=='.gif':self.handle=self.stage.open('wb')
             else:
                 self.log=(Path(self.temporary.name)/'encoder.log').open('wb')
-                command = _video_command(self.encoder, self.kind, width, height, fps, high_fidelity_color)
+                command = _video_command(self.encoder, self.kind, width, height, fps, high_fidelity_color, lossless_rgb)
                 if self.kind == '.mp4':
                     command.extend(('-movflags', '+faststart'))
                 command.append(str(self.stage))
@@ -251,7 +263,10 @@ class FrameWriter:
             for block in GifImagePlugin.getdata(image,duration=duration,disposal=2,include_color_table=True):self.handle.write(block)
         else:
             try:self.process.stdin.write(pixels.tobytes())
-            except (BrokenPipeError,OSError) as exc:raise RuntimeError('视频编码中断；请检查编码器或取消状态') from exc
+            except (BrokenPipeError,OSError) as exc:
+                if self.video_format == 'gbrp':
+                    raise RuntimeError('RGB 无损编码中断。请检查磁盘空间和 FFmpeg 的 libx264rgb 支持。') from exc
+                raise RuntimeError('视频编码中断；请检查编码器或取消状态') from exc
         self.count+=1
 
     def finish(self):

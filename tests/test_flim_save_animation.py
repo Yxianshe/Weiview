@@ -787,6 +787,56 @@ def test_read_exported_animation_frame_selects_109_and_checks_size(tmp_path):
         writer.abort()
 
 
+def test_rgb_lossless_preserves_rendered_pixels_in_sample_and_movie(tmp_path):
+    import json
+    import shutil
+    import subprocess
+    from weiview.animation.animation_core import FrameWriter, encoded_frame_sample, read_exported_frame
+    from weiview.animation.animation_sample import frame_difference
+
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg or b'libx264rgb' not in subprocess.check_output(
+            [ffmpeg, '-hide_banner', '-encoders'], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)):
+        pytest.skip('FFmpeg with libx264rgb is required for lossless RGB')
+    rgb = np.random.default_rng(109).integers(0, 256, size=(136, 178, 3), dtype=np.uint8)
+    rgb[0, 0] = (255, 0, 3)
+    sample = encoded_frame_sample(rgb, '.mp4', 24, lossless_rgb=True)
+    assert frame_difference(rgb, sample) == (0., 0)
+    path = tmp_path / 'rgb.mp4'
+    writer = FrameWriter(path, 178, 136, 3, 24, lossless_rgb=True)
+    try:
+        writer.write(np.zeros_like(rgb))
+        writer.write(rgb)
+        writer.write(255 - rgb)
+        writer.finish()
+        writer.commit({})
+    finally:
+        writer.abort()
+    np.testing.assert_array_equal(read_exported_frame(path, 2, (178, 136)), rgb)
+    assert json.loads(path.with_suffix('.mp4.json').read_text(encoding='utf-8'))['video_pixel_format'] == 'gbrp'
+    changed = rgb.copy()
+    changed[0, 0, 0] = 0
+    assert frame_difference(rgb, changed) == (255 / rgb.size, 255)
+
+
+def test_video_color_options_stay_with_mp4(host, app):
+    host.set_dataset(volumes()[0])
+    host.show()
+    host.animation_dialog()
+    editor = host.animation_editor
+    editor.format.setCurrentIndex(editor.format.findData('.mp4'))
+    assert editor.video_color.isVisible() and editor.video_color.currentData() == 'compatible'
+    for name in ('fidelity', 'rgb', 'compatible'):
+        editor.video_color.setCurrentIndex(editor.video_color.findData(name))
+        assert editor.settings()['lossless_rgb'] == (name == 'rgb')
+        assert editor.settings()['high_fidelity_color'] == (name == 'fidelity')
+    editor.video_color.setCurrentIndex(editor.video_color.findData('rgb'))
+    editor.format.setCurrentIndex(editor.format.findData('.png'))
+    assert not editor.video_color.isVisible() and not editor.color_label.isVisible()
+    assert not editor.settings()['lossless_rgb'] and not editor.settings()['high_fidelity_color']
+    editor.close()
+
+
 def test_paused_animation_exports_the_sampled_frame_and_keeps_the_preview_on_cancel(host, app, tmp_path, monkeypatch):
     from PIL import Image
     from weiview.animation import animation, animation_sample

@@ -171,13 +171,22 @@ def _camera_label(key):
 
 
 class AnimationDialog(QtWidgets.QDialog):
+    @staticmethod
+    def _default_size(with_keys):
+        return QtCore.QSize(820, 800 if with_keys else 536)
+
     def __init__(self,host):
         super().__init__(host);self.host=host
         self._wheel_guard=NoWheelEdits(self)
         self.closed=False;self.finished.connect(lambda *_:setattr(self,'closed',True))
         self.preview_session=None;self.finished.connect(lambda *_:self.stop_preview())
         self._preview_restored=False;self._delete_undo=None;self._restore_failure_binding=None
-        self.setWindowTitle('三维动画 · 关键帧与导出');self.resize(820,780);self.setMinimumSize(540,440)
+        self.setWindowTitle('三维动画 · 关键帧与导出')
+        self.setMinimumSize(540, 440)
+        self._with_keys = bool(host.keyframes)
+        self.resize(self._default_size(self._with_keys))
+        if host.isVisible():
+            self.move(host.mapToGlobal(QtCore.QPoint(12, 72)))
         layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(10,10,10,10);layout.setSpacing(6)
         self.guidance = note('')
         self.guidance.setToolTip('记录相机、数据时间 T、通道、对象外观与三维文字。位置百分比决定关键帧间隔，显示变化不修改原始像素。')
@@ -256,9 +265,15 @@ class AnimationDialog(QtWidgets.QDialog):
         self.format=QtWidgets.QComboBox()
         for label,suffix in [('GIF 动画','.gif'),('MP4 · H.264','.mp4'),('AVI · MJPEG','.avi'),('TIFF 多页帧序列','.tif'),('PNG 文件序列','.png')]:self.format.addItem(label,suffix)
         form.addRow('输出格式',self.format)
-        self.high_fidelity_color = QtWidgets.QCheckBox('高保真色彩 · 4:4:4')
-        self.high_fidelity_color.setToolTip('保留伪彩细节。播放设备需支持 H.264 4:4:4。')
-        form.addRow(self.high_fidelity_color)
+        self.color_label = QtWidgets.QLabel('视频色彩')
+        self.video_color = QtWidgets.QComboBox()
+        self.color_label.setBuddy(self.video_color)
+        self.video_color.addItem('兼容播放 · 4:2:0', 'compatible')
+        self.video_color.addItem('高保真 · 4:4:4', 'fidelity')
+        self.video_color.addItem('RGB 无损', 'rgb')
+        self.video_color.setToolTip('RGB 无损保存渲染画面的 8 位颜色。原始强度和寿命数据请另存项目或 TIFF。')
+        self.video_color.currentIndexChanged.connect(self.update_format)
+        form.addRow(self.color_label, self.video_color)
         self.loop=QtWidgets.QCheckBox('GIF 循环播放');self.loop.setChecked(True);form.addRow(self.loop)
         self.transparent=QtWidgets.QCheckBox('透明背景 · PNG / TIFF');form.addRow(self.transparent)
         self.output_hint = note('')
@@ -408,6 +423,14 @@ class AnimationDialog(QtWidgets.QDialog):
         # 先刷新嵌套底栏，删除最后一个关键帧时立即归还标记行的高度。
         self.markers.parentWidget().layout().activate()
         self.table.setVisible(count > 0)
+        if self._with_keys != bool(count):
+            # Reclaim the empty table area only at the original window size.
+            # Keep a user's custom dimensions and small-screen layout intact.
+            if self.size() == self._default_size(self._with_keys):
+                from weiview.app.screen_layout import fit_dialog_size
+                self.resize(self._default_size(count))
+                fit_dialog_size(self)
+            self._with_keys = bool(count)
         self._marker_hint()
         self.update_selection()
         enough=count>=2;self.mode.model().item(0).setEnabled(enough)
@@ -541,7 +564,7 @@ class AnimationDialog(QtWidgets.QDialog):
 
     def _marker_hint(self):
         if self.table.rowCount() < 2:
-            text = '先调整场景，再记录至少两个关键帧。Ctrl / Shift 可多选。'
+            text = '旋转动画可直接预览。自定义镜头请在三维画布调整视角，记录至少两个关键帧。'
         elif self.mode.currentData() == 'rotate':
             text = '当前按旋转播放。选择“关键帧插值”后，拖动菱形调整转场间距。'
         else:
@@ -574,8 +597,13 @@ class AnimationDialog(QtWidgets.QDialog):
 
     def update_format(self,*_):
         alpha=self.transparent.isChecked();supported=self.format.currentData() in ('.png','.tif','.tiff')
+        color_hint = {
+            'compatible': '适合常用播放器。相邻像素共享色度，细小伪彩可能变化。',
+            'fidelity': '保留每像素的色度采样，仍有压缩损失。播放需支持 H.264 4:4:4。',
+            'rgb': '逐像素保留渲染画面，文件较大。编码需 libx264rgb，播放需支持 H.264 RGB 无损。',
+        }
         hints = {
-            '.mp4': 'H.264 视频需要偶数宽高。可暂停预览，检查编码后的小样。',
+            '.mp4': color_hint[self.video_color.currentData()],
             '.avi': 'MJPEG 视频需要偶数宽高。可暂停预览，检查编码后的小样。',
             '.gif': 'GIF 使用有限色表。检查伪彩细节时，建议先查看导出小样。',
             '.png': '每帧保存为一张 PNG，按顺序写入新的 _frames 文件夹。',
@@ -585,7 +613,8 @@ class AnimationDialog(QtWidgets.QDialog):
         self.loop.setVisible(self.format.currentData() == '.gif')
         self.transparent.setVisible(supported or alpha)
         self.transparent.setEnabled(supported or alpha)
-        self.high_fidelity_color.setVisible(self.format.currentData() == '.mp4')
+        for widget in (self.color_label, self.video_color):
+            widget.setVisible(self.format.currentData() == '.mp4')
         for i in range(self.format.count()):
             suffix=self.format.itemData(i)
             enabled=(not alpha or suffix in ('.png','.tif','.tiff')) and (suffix not in ('.mp4','.avi') or bool(shutil.which('ffmpeg')))
@@ -679,7 +708,8 @@ class AnimationDialog(QtWidgets.QDialog):
                 from weiview.animation.animation_text import TextTimeline
                 TextTimeline(self.host.keyframes,self.host.view.scene_text.parameters())
         suffix=self.format.currentData()
-        settings['high_fidelity_color'] = suffix == '.mp4' and self.high_fidelity_color.isChecked()
+        settings['high_fidelity_color'] = suffix == '.mp4' and self.video_color.currentData() == 'fidelity'
+        settings['lossless_rgb'] = suffix == '.mp4' and self.video_color.currentData() == 'rgb'
         if settings['transparent'] and suffix not in ('.png','.tif','.tiff'):raise ValueError('透明背景只支持 PNG / TIFF')
         if suffix in ('.mp4','.avi') and (settings['width']%2 or settings['height']%2):raise ValueError('MP4 / AVI 像素宽高必须为偶数')
         if suffix=='.gif' and settings['fps']>100:raise ValueError('GIF 帧率不能超过 100')
@@ -706,7 +736,7 @@ class AnimationDialog(QtWidgets.QDialog):
             self.preview_status.setText(str(error))
             return
         sample = AnimationExportSample(self, session.index + 1, pixels, self.format.currentData(),
-                                       settings['fps'], settings['high_fidelity_color'])
+                                       settings['fps'], settings['high_fidelity_color'], settings['lossless_rgb'])
         sample.open()
 
     def export(self):
@@ -759,7 +789,7 @@ class AnimationDialog(QtWidgets.QDialog):
 
 
 class AnimationExport(QtCore.QObject):
-    def __init__(self,host,path,count=60,*,width=960,height=720,fps=24,mode=None,axis='z',degrees=360,smooth=False,loop=True,animate_channels=True,animate_objects=True,blend_palettes=False,animate_text=True,transparent=False,high_fidelity_color=False):
+    def __init__(self,host,path,count=60,*,width=960,height=720,fps=24,mode=None,axis='z',degrees=360,smooth=False,loop=True,animate_channels=True,animate_objects=True,blend_palettes=False,animate_text=True,transparent=False,high_fidelity_color=False,lossless_rgb=False):
         super().__init__(host);self.host=host;self.path=Path(path)
         pane=getattr(host,'scalar_workspace',None)
         if pane is not None and not pane.ready_for_capture():raise ValueError('伪彩参数尚未完成刷新，请完成后再导出动画。')
@@ -784,7 +814,7 @@ class AnimationExport(QtCore.QObject):
         if mode=='keyframes' and animate_objects:
             from weiview.animation.animation_coloring import validate_keyframe_colorings
             validate_keyframe_colorings(host.objects,self.keys)
-        self.options=dict(count=count,width=width,height=height,fps=fps,mode=mode,axis=axis,degrees=degrees,smooth=smooth,loop=loop,animate_channels=animate_channels,animate_objects=animate_objects,blend_palettes=blend_palettes,animate_text=animate_text,transparent=transparent,high_fidelity_color=high_fidelity_color)
+        self.options=dict(count=count,width=width,height=height,fps=fps,mode=mode,axis=axis,degrees=degrees,smooth=smooth,loop=loop,animate_channels=animate_channels,animate_objects=animate_objects,blend_palettes=blend_palettes,animate_text=animate_text,transparent=transparent,high_fidelity_color=high_fidelity_color,lossless_rgb=lossless_rgb)
         from weiview.animation.animation_coloring import AnimationColorContext
         self.color_context=AnimationColorContext()
         from weiview.animation.animation_sequence import AnimationSequence, SEQUENCE_FIELDS
@@ -804,7 +834,7 @@ class AnimationExport(QtCore.QObject):
         h.view.navigation.stop();h.view._settled();self.progress.show()
         o=self.options
         self.launch(lambda:FrameWriter(self.path,o['width'],o['height'],o['count'],o['fps'],loop=o['loop'],transparent=o['transparent'],
-                                      high_fidelity_color=o['high_fidelity_color']),'init')
+                                      high_fidelity_color=o['high_fidelity_color'],lossless_rgb=o['lossless_rgb']),'init')
 
     def source_current(self):
         return (binding_current(self.host, self.binding) and self.host.roi_state() == self.roi
