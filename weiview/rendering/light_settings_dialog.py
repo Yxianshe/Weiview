@@ -4,7 +4,7 @@ from html import escape
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button
 
 
 class LightSettingsDialog(ImageProcessWindow):
@@ -35,9 +35,9 @@ class LightSettingsDialog(ImageProcessWindow):
         self.list.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         self.content.addWidget(self.list)
         actions = QtWidgets.QHBoxLayout()
-        self.add_button = QtWidgets.QPushButton('添加光源')
+        self.add_button = action_button('添加光源', 'plus')
         self.add_button.setToolTip(f'添加默认光源草稿；本地最多 {self._limit} 个。')
-        self.remove_button = QtWidgets.QPushButton('删除光源')
+        self.remove_button = action_button('删除光源', 'trash-2')
         self.remove_button.setToolTip('删除选中光源草稿；可删除全部光源。')
         actions.addWidget(self.add_button)
         actions.addWidget(self.remove_button)
@@ -89,8 +89,7 @@ class LightSettingsDialog(ImageProcessWindow):
         self.content.addStretch()
 
         self.cancel_button = QtWidgets.QPushButton('取消')
-        self.apply_button = QtWidgets.QPushButton('应用')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('应用', 'check', role='primary')
         self.footer.addStretch()
         self.footer.addWidget(self.cancel_button)
         self.footer.addWidget(self.apply_button)

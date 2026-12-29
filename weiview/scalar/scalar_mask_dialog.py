@@ -4,7 +4,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from weiview.app.screen_layout import fit_dialog_size
 from weiview.app.theme import TOKENS
-from weiview.app.widgets import NoWheelEdits, note
+from weiview.app.widgets import NoWheelEdits, note, action_button
 from weiview.scalar.scalar_mask import normalize_regions, rasterize_region
 from weiview.scalar.scalar_slices import scalar_slice
 from weiview.scene.label_editor import DrawingCanvas
@@ -89,7 +89,7 @@ class ScalarMaskDialog(QtWidgets.QDialog):
         range_row.addWidget(self.first)
         range_row.addWidget(QtWidgets.QLabel('到'))
         range_row.addWidget(self.last)
-        self.add_button = QtWidgets.QPushButton('添加区域')
+        self.add_button = action_button('添加区域', 'plus')
         self.add_button.clicked.connect(self.add_region)
         range_row.addStretch()
         range_row.addWidget(self.add_button)
@@ -103,12 +103,11 @@ class ScalarMaskDialog(QtWidgets.QDialog):
         layout.addWidget(self.region_list)
 
         footer = QtWidgets.QHBoxLayout()
-        self.remove_button = QtWidgets.QPushButton('移除所选')
+        self.remove_button = action_button('移除所选', 'eraser')
         self.remove_button.clicked.connect(self.remove_region)
-        self.clear_button = QtWidgets.QPushButton('清空本帧')
+        self.clear_button = action_button('清空本帧', 'trash-2')
         self.clear_button.clicked.connect(self.clear_regions)
-        self.apply_button = QtWidgets.QPushButton('应用遮罩')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('应用遮罩', 'check', role='primary')
         self.apply_button.clicked.connect(self.apply_regions)
         cancel = QtWidgets.QPushButton('取消')
         cancel.clicked.connect(self.reject)

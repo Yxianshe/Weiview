@@ -3,7 +3,7 @@
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from weiview.app.widgets import Histogram, spin
+from weiview.app.widgets import Histogram, spin, action_button
 from weiview.data_io.data import histogram
 
 
@@ -120,9 +120,9 @@ def channel_panel(host):
     actions = QtWidgets.QHBoxLayout()
     host.color_button = QtWidgets.QPushButton('颜色')
     host.color_button.clicked.connect(host.change_color)
-    auto = QtWidgets.QPushButton('自动范围')
+    auto = action_button('自动范围', 'scan-line')
     auto.clicked.connect(host.auto_range)
-    host.auto_range_all_button = QtWidgets.QPushButton('全通道自动')
+    host.auto_range_all_button = action_button('全通道自动', 'layers')
     host.auto_range_all_button.setToolTip('按当前帧各通道的 1% 和 99.7% 分位调整黑白场，含隐藏通道。')
     host.auto_range_all_button.setEnabled(False)
     host.auto_range_all_button.clicked.connect(host.auto_range_all)

@@ -100,6 +100,15 @@ def icon(name, color=None, *, role=None):
     return _icons[key]
 
 
+def action_button(text, symbol, *, role=None):
+    """Use the matching foreground on filled actions, including after a theme change."""
+    ink = 'on_accent' if role in ('primary', 'run') else 'text'
+    button = QtWidgets.QPushButton(icon(symbol, role=ink), text)
+    if role:
+        button.setProperty('role', role)
+    return button
+
+
 class NoWheelEdits(QtCore.QObject):
     def eventFilter(self, obj, event):
         if event.type() != QtCore.QEvent.Wheel:

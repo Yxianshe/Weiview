@@ -4,7 +4,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from weiview.animation.animation_core import encoded_frame_sample, read_exported_frame
-from weiview.app.widgets import Job, note
+from weiview.app.widgets import Job, icon, note
 
 
 class AnimationExportSample(QtWidgets.QDialog):
@@ -42,6 +42,7 @@ class AnimationExportSample(QtWidgets.QDialog):
         body.addWidget(self.status)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
         self.open_video = buttons.addButton('对比已导出视频…', QtWidgets.QDialogButtonBox.ActionRole)
+        self.open_video.setIcon(icon('video'))
         self.open_video.clicked.connect(self._open_exported_video)
         self.open_video.setVisible(suffix in ('.mp4', '.avi', '.gif'))
         buttons.button(QtWidgets.QDialogButtonBox.Close).setText('关闭')

@@ -2,6 +2,7 @@
 import math
 
 from PyQt5 import QtCore, QtWidgets
+from weiview.app.widgets import action_button
 
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label, _metadata
 
@@ -72,8 +73,7 @@ class Resample3DDialog(ImageProcessWindow):
         self.content.addStretch()
 
         self.footer.addStretch()
-        self.apply_button = QtWidgets.QPushButton('计算预览')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('计算预览', 'eye', role='primary')
         self.cancel_button = QtWidgets.QPushButton('取消')
         self.footer.addWidget(self.apply_button)
         self.footer.addWidget(self.cancel_button)

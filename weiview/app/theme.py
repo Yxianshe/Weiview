@@ -151,6 +151,11 @@ QSlider::sub-page:horizontal {{background:{TOKENS['accent']};}}
 QCheckBox {{spacing:7px;min-height:25px;background:transparent;}}
 QCheckBox::indicator {{width:15px;height:15px;border:1px solid {TOKENS['editor_border']};background:{TOKENS['field']};border-radius:3px;}}
 QCheckBox::indicator:checked {{background:{TOKENS['accent']};border-color:{TOKENS['accent']};image:url({resource}/check.svg);}}
+QRadioButton {{spacing:7px;min-height:25px;background:transparent;}}
+QRadioButton::indicator {{width:14px;height:14px;border:1px solid {TOKENS['editor_border']};border-radius:8px;background:{TOKENS['field']};}}
+QRadioButton::indicator:hover,QRadioButton::indicator:focus {{border-color:{TOKENS['accent']};}}
+QRadioButton::indicator:checked {{width:6px;height:6px;border:5px solid {TOKENS['accent']};}}
+QRadioButton::indicator:disabled {{border-color:{TOKENS['border']};background:{TOKENS['shell']};}}
 QScrollArea {{border:0;background:transparent;}}
 QWidget#FlimSettingsSurface,QWidget#FlimSourceFields,QFrame#FlimSources {{background:{TOKENS['window']};}}
 QFrame#FlimSources {{border:0;border-bottom:1px solid {TOKENS['border']};}}
@@ -226,7 +231,8 @@ QWidget#ViewTools QToolButton {{border:1px solid transparent;padding:4px;}}
 QWidget#ViewTools QToolButton:hover {{background:{TOKENS['hover']};}}
 QWidget#ViewTools QToolButton:checked {{background:{TOKENS['accent_soft']};border-color:{TOKENS['accent']};color:{TOKENS['accent']};}}
 QPushButton:checked {{background:{TOKENS['accent_soft']};color:{TOKENS['accent']};border-color:{TOKENS['selection_border']};}}
-QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:4px 12px;}}
+QTabWidget#FlimSettingsTabs QTabBar::tab {{padding:5px 7px;}}
+QPushButton#ZoomButton {{padding:0;}}
 QTabWidget#InspectorTabs QTabBar::tab:selected {{background:{TOKENS['accent_soft']};font-weight:600;}}
 QWidget#ScenePanel QLabel[heading="true"] {{border-left:3px solid {TOKENS['brand']};font-size:10pt;}}
 QFrame#SettingsCard {{border-radius:4px;}}

@@ -13,6 +13,8 @@ def test_animation_jump_step_and_restore(host, app):
     host.set_dataset(volumes()[0])
     host.animation_action.trigger()
     editor = host.animation_editor
+    assert [button.accessibleName() for button in editor.frame_buttons] == ['首帧', '上一帧', '下一帧', '末帧']
+    assert len({button.icon().cacheKey() for button in editor.frame_buttons}) == 4
     editor.count.setValue(180)
     number = editor.preview_position
     number.selectAll()
@@ -79,6 +81,10 @@ def test_snapshot_presets_keep_window_dimensions_and_scale(host):
 def test_processing_parameters_keep_hidden_axis_values(host):
     form = ImageProcessDialog(volumes()[0], 0, 0, parent=host)
     form.show()
+    assert form.details.isHidden()
+    form.details_toggle.click()
+    assert form.details.isVisible()
+    assert all(not form.methodCombo.itemIcon(i).isNull() for i in range(form.methodCombo.count()))
     form.sigma_fields[0].setValue(2.5)
     form.methodCombo.setCurrentIndex(form.methodCombo.findData('normalize'))
     assert form.sigma_row.isHidden() and form.iterationsSpin.isHidden()
@@ -101,6 +107,7 @@ def test_result_profile_follows_channel_time_cursor_and_plane(host, app):
     dialog.plane.setCurrentText('YZ')
     assert dialog.before.visible_planes() == dialog.after.visible_planes() == ('YZ',)
     assert dialog.before.indices == [3, 4, 2]
+    assert all('XYZ  4, 5, 3' in label.text() and '[2, 4, 3]' in label.toolTip() for label in dialog.readouts)
     shared = dialog.range_label.text()
     dialog.individual_levels.click()
     assert dialog.before.states[1]['high'] < dialog.after.states[1]['high']

@@ -6,7 +6,7 @@ import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from weiview.app.save_paths import choose_save_path, save_error
-from weiview.app.widgets import note
+from weiview.app.widgets import icon, note
 
 
 class FlimSaveDialog(QtWidgets.QDialog):
@@ -31,6 +31,7 @@ class FlimSaveDialog(QtWidgets.QDialog):
         )
         for index, (label, suffix, description) in enumerate(choices):
             option = QtWidgets.QRadioButton(label)
+            option.setIcon(icon(('box', 'camera', 'volume', 'settings-2')[index]))
             option.setToolTip(description)
             self.options.addButton(option, index)
             row = QtWidgets.QHBoxLayout()
@@ -52,6 +53,7 @@ class FlimSaveDialog(QtWidgets.QDialog):
         layout.addWidget(self.roi_only)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
         buttons.button(buttons.Save).setText('保存')
+        buttons.button(buttons.Save).setIcon(icon('save', role='on_accent'))
         buttons.button(buttons.Save).setProperty('role', 'primary')
         buttons.button(buttons.Save).setDefault(True)
         buttons.button(buttons.Cancel).setText('取消')

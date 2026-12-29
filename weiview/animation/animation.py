@@ -1,10 +1,11 @@
 """Nonmodal timeline editing and bounded GUI-render/worker-write animation."""
 from copy import deepcopy
 from collections.abc import Mapping
+from math import atan2, degrees, hypot
 from pathlib import Path
 import shutil
 from PyQt5 import QtCore,QtWidgets
-from weiview.app.widgets import Job, note, spin, icon, NoWheelEdits
+from weiview.app.widgets import Job, action_button, note, spin, icon, NoWheelEdits
 from weiview.app.snapshot import capture_view, captured_spatial_metadata
 from weiview.animation.animation_markers import KeyframeMarkers
 from weiview.animation.animation_core import camera_at, rotate_camera, FrameWriter, object_visibility
@@ -155,6 +156,20 @@ def _apply_pose(host,pose,persist_object_style,color_context):
     host.parallel.blockSignals(True);host.parallel.setChecked(pose.get('parallel',False));host.parallel.blockSignals(False)
 
 
+def _camera_label(key):
+    """Identify a recorded view by its direction from the focal point."""
+    if 'position' not in key or 'focal' not in key:
+        return '当前视角'
+    x, y, z = (a - b for a, b in zip(key['position'], key['focal']))
+    radius = hypot(x, y, z)
+    if not radius:
+        return '当前视角'
+    for axis, plane, component in zip('XYZ', ('YZ', 'XZ', 'XY'), (x, y, z)):
+        if abs(component) >= radius * (1 - 1e-9):
+            return f'{plane} 面（{"+" if component > 0 else "−"}{axis}）'
+    return f'方位 {degrees(atan2(y, x)):.0f}° / 仰角 {degrees(atan2(z, hypot(x, y))):.0f}°'
+
+
 class AnimationDialog(QtWidgets.QDialog):
     def __init__(self,host):
         super().__init__(host);self.host=host
@@ -167,30 +182,40 @@ class AnimationDialog(QtWidgets.QDialog):
         self.guidance = note('')
         self.guidance.setToolTip('记录相机、数据时间 T、通道、对象外观与三维文字。位置百分比决定关键帧间隔，显示变化不修改原始像素。')
         layout.addWidget(self.guidance)
-        self.table=QtWidgets.QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['位置 %','数据 T','显示记录'])
+        self.table=QtWidgets.QTableWidget(0,3);self.table.setHorizontalHeaderLabels(['位置 %','数据 T','视角与显示记录'])
         self.table.setAccessibleName('动画关键帧');self.table.setToolTip('选中行后可删除或按 Delete；数值框中的 Delete 只编辑数值。预览中删除会先停止并恢复场景。')
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection);self.table.setMinimumHeight(90);self.table.setMaximumHeight(160)
         self.table.setAlternatingRowColors(True);self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
         header=self.table.horizontalHeader()
         for column in (0,1):header.setSectionResizeMode(column,QtWidgets.QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2,QtWidgets.QHeaderView.Stretch);layout.addWidget(self.table,2)
         self.table.verticalHeader().hide();self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
         self.table.installEventFilter(self);self.table.viewport().installEventFilter(self)
         actions=QtWidgets.QGridLayout();actions.setSpacing(6);layout.addLayout(actions);self.selection_buttons=[];self.edit_buttons=[]
-        for i,(title,fn) in enumerate([('记录当前状态',self.record),('替换选中状态',self.replace),('预览选中',self.preview),('删除选中',self.remove),('撤销删除',self.undo_delete)]):
-            button=QtWidgets.QPushButton(title);button.clicked.connect(fn);actions.addWidget(button,i//3,i%3)
+        for i, (title, symbol, fn) in enumerate([
+                ('记录当前状态', 'diamond-plus', self.record),
+                ('替换选中状态', 'replace', self.replace),
+                ('预览选中', 'eye', self.preview),
+                ('删除选中', 'trash-2', self.remove),
+                ('撤销删除', 'undo-2', self.undo_delete)]):
+            button=action_button(title, symbol);button.clicked.connect(fn);actions.addWidget(button,i//3,i%3)
             self.edit_buttons.append(button)
             if i in (1,2,3):self.selection_buttons.append(button)
             if i==3:self.delete_button=button;button.setToolTip('删除选中行；若正在预览，先停止并恢复场景。')
             if i==4:self.undo_delete_button=button;button.setToolTip('撤销最近一次删除或清空；其他关键帧编辑会结束这次撤销。')
         for column in range(3):actions.setColumnStretch(column,1)
-        self.sync_toggle=QtWidgets.QPushButton('同步与清空…');self.sync_toggle.setCheckable(True);actions.addWidget(self.sync_toggle,1,2)
+        self.sync_toggle=action_button('同步与清空…', 'settings-2');self.sync_toggle.setCheckable(True);actions.addWidget(self.sync_toggle,1,2)
         self.table.itemSelectionChanged.connect(self.update_selection)
         body=QtWidgets.QWidget();body_layout=QtWidgets.QVBoxLayout(body);body_layout.setContentsMargins(0,0,0,0);body_layout.setSpacing(8)
         self.sync_group=QtWidgets.QGroupBox('批量操作');sync_layout=QtWidgets.QGridLayout(self.sync_group)
-        for i,(title,fn) in enumerate([('当前通道 → 全部帧',self.sync_channels),('当前对象外观 → 全部帧',self.sync_objects),('当前三维文字 → 全部帧',self.sync_text),('清空',self.clear)]):
-            button=QtWidgets.QPushButton(title);button.clicked.connect(fn);sync_layout.addWidget(button,i//2,i%2);self.edit_buttons.append(button)
+        for i, (title, symbol, fn) in enumerate([
+                ('当前通道 → 全部帧', 'layers', self.sync_channels),
+                ('当前对象外观 → 全部帧', 'palette', self.sync_objects),
+                ('当前三维文字 → 全部帧', 'type', self.sync_text),
+                ('清空', 'trash-2', self.clear)]):
+            button=action_button(title, symbol);button.clicked.connect(fn);sync_layout.addWidget(button,i//2,i%2);self.edit_buttons.append(button)
             if i==3:self.clear_button=button
         body_layout.addWidget(self.sync_group);self.sync_group.hide()
         self.sync_toggle.toggled.connect(self.sync_group.setVisible)
@@ -199,7 +224,9 @@ class AnimationDialog(QtWidgets.QDialog):
         self.motion_group = QtWidgets.QGroupBox('运动与播放')
         self.options_layout.addWidget(self.motion_group, 1)
         form=QtWidgets.QFormLayout(self.motion_group);form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows);form.setVerticalSpacing(6)
-        self.mode=QtWidgets.QComboBox();self.mode.addItem('关键帧插值','keyframes');self.mode.addItem('围绕焦点旋转','rotate')
+        self.mode=QtWidgets.QComboBox()
+        self.mode.addItem(icon('clapperboard'), '关键帧插值', 'keyframes')
+        self.mode.addItem(icon('orbit'), '围绕焦点旋转', 'rotate')
         self.mode.setCurrentIndex(0 if len(host.keyframes)>=2 else 1);form.addRow('方式',self.mode)
         self.axis=QtWidgets.QComboBox();self.axis.addItems(['Z','Y','X']);self.degrees=spin(360,-3600,3600,1)
         self.rotation_label = QtWidgets.QLabel('旋转轴 / 角度')
@@ -267,23 +294,22 @@ class AnimationDialog(QtWidgets.QDialog):
         preview = QtWidgets.QHBoxLayout()
         preview.setSpacing(4)
         footer_layout.addLayout(preview)
-        self.preview_play=QtWidgets.QPushButton('播放预览');self.preview_play.setIcon(icon('play'));preview.addWidget(self.preview_play)
-        self.preview_stop=QtWidgets.QPushButton('停止并恢复');self.preview_stop.setEnabled(False);preview.addWidget(self.preview_stop)
-        self.preview_keep=QtWidgets.QPushButton('保留视角');self.preview_keep.setEnabled(False);preview.addWidget(self.preview_keep)
+        self.preview_play=action_button('播放预览', 'play');preview.addWidget(self.preview_play)
+        self.preview_stop=action_button('停止并恢复', 'square');self.preview_stop.setEnabled(False);preview.addWidget(self.preview_stop)
+        self.preview_stop.setToolTip('停止预览并恢复开始前的场景与视角。')
+        self.preview_keep=action_button('保留视角', 'camera');self.preview_keep.setEnabled(False);preview.addWidget(self.preview_keep)
         self.preview_keep.setToolTip('结束预览并保留当前相机视角，可继续记录关键帧或导出。')
         self.preview_keep.clicked.connect(self.keep_preview_camera)
         self.preview_loop=QtWidgets.QCheckBox('预览循环');preview.addWidget(self.preview_loop)
         self.frame_buttons = []
         for title, symbol, target in (
-                ('首帧', None, lambda: 0),
-                ('上一帧', 'arrow-left', lambda: self.preview_slider.value() - 1),
-                ('下一帧', 'arrow-right', lambda: self.preview_slider.value() + 1),
-                ('末帧', None, self.preview_slider.maximum)):
+                ('首帧', 'skip-back', lambda: 0),
+                ('上一帧', 'chevron-left', lambda: self.preview_slider.value() - 1),
+                ('下一帧', 'chevron-right', lambda: self.preview_slider.value() + 1),
+                ('末帧', 'skip-forward', self.preview_slider.maximum)):
             button = QtWidgets.QToolButton()
-            if symbol:
-                button.setIcon(icon(symbol))
-            else:
-                button.setText(title)
+            button.setIcon(icon(symbol))
+            button.setIconSize(QtCore.QSize(18, 18))
             button.setToolTip(title)
             button.setAccessibleName(title)
             button.clicked.connect(lambda _, index=target: self.seek_preview(
@@ -297,11 +323,11 @@ class AnimationDialog(QtWidgets.QDialog):
         self.preview_play.clicked.connect(self.toggle_preview);self.preview_stop.clicked.connect(self.stop_preview);self.preview_slider.valueChanged.connect(self.seek_preview)
         self.preview_loop.toggled.connect(lambda enabled:setattr(self.preview_session,'loop',enabled) if self.preview_session else None)
         footer=QtWidgets.QHBoxLayout();footer_layout.addLayout(footer)
-        self.sample_button = QtWidgets.QPushButton('查看导出小样…')
+        self.sample_button = action_button('查看导出小样…', 'columns-2')
         self.sample_button.setToolTip('暂停在一帧，按输出尺寸和编码设置预览成片效果。')
         self.sample_button.clicked.connect(self.show_export_sample)
         footer.addWidget(self.sample_button)
-        self.export_button=QtWidgets.QPushButton('导出动画…');self.export_button.setProperty('role','primary');self.export_button.clicked.connect(self.export);footer.addWidget(self.export_button,1)
+        self.export_button=action_button('导出动画…', 'video', role='primary');self.export_button.clicked.connect(self.export);footer.addWidget(self.export_button,1)
         self.export_button.setToolTip('可从暂停预览直接导出完整序列。如需采用拖动后的镜头，请先保留视角。')
         close=QtWidgets.QPushButton('关闭');close.clicked.connect(self.close);footer.addWidget(close)
         self.count.valueChanged.connect(self.update_duration);self.fps.valueChanged.connect(self.update_duration)
@@ -361,14 +387,21 @@ class AnimationDialog(QtWidgets.QDialog):
             flags=key.get('visibility',{})
             channels=key.get('channels')
             display=f'通道 {sum(bool(c.get("visible")) for c in channels)}/{len(channels)}' if channels is not None else '通道沿用当前'
-            summary=QtWidgets.QTableWidgetItem(display+' · '+(f'对象 {sum(bool(v) for v in flags.values())}/{len(flags)}' if flags else '对象沿用当前'))
             materials=key.get('object_appearance')
-            summary.setText(summary.text()+' · '+(f'外观 {len(materials)} 项' if isinstance(materials,dict) else '外观沿用当前'))
             text=key.get('scene_text')
-            summary.setText(summary.text()+' · '+(f'文字 {"开" if text["enabled"] else "关"} / {text["font_size"]}px' if isinstance(text,dict) and {'enabled','font_size'}<=set(text) else '文字沿用当前'))
+            parts = [_camera_label(key), display]
+            if flags:
+                parts.append(f'对象 {sum(bool(v) for v in flags.values())}/{len(flags)}')
+            elif self.host.objects:
+                parts.append('对象沿用当前')
+            if materials:
+                parts.append(f'外观 {len(materials)} 项')
+            if isinstance(text, dict) and text.get('enabled') and 'font_size' in text:
+                parts.append(f'文字 {text["font_size"]} px')
+            summary = QtWidgets.QTableWidgetItem('   ·   '.join(parts))
             summary.setFlags(summary.flags() & ~QtCore.Qt.ItemIsEditable)
             material_note=f'材质记录 {sum("material" in style for style in materials.values())} 项；旧外观沿用当前材质。' if isinstance(materials,dict) else ''
-            summary.setToolTip(material_note+'在主场景调整显示，再替换选中状态。通道数量改变后可用“当前通道 → 全部帧”同步；相机、时间和对象记录保留。');self.table.setItem(i,2,summary)
+            summary.setToolTip(summary.text()+'\n'+material_note+'在主场景调整显示，再替换选中状态。通道数量改变后可用“当前通道 → 全部帧”同步；相机、时间和对象记录保留。');self.table.setItem(i,2,summary)
         self.markers.setVisible(count > 0)
         self.marker_position.setVisible(count > 0)
         self.markers.sync()
@@ -520,6 +553,10 @@ class AnimationDialog(QtWidgets.QDialog):
         super().resizeEvent(event)
         direction = QtWidgets.QBoxLayout.LeftToRight if self.width() >= 740 else QtWidgets.QBoxLayout.TopToBottom
         self.options_layout.setDirection(direction)
+        compact = self.width() < 600
+        self.preview_stop.setText('停止' if compact else '停止并恢复')
+        self.preview_stop.setAccessibleName('停止并恢复')
+        self.preview_loop.setText('循环' if compact else '预览循环')
         self._marker_hint()
 
     def update_mode(self,*_):

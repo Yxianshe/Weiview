@@ -202,6 +202,7 @@ def choose_time_folders(parent):
         rows.clear()
         rows.hide()
         confirm.setText('预览配对')
+        confirm.setIcon(icon('eye', role='on_accent'))
         confirm.setEnabled(all(edit.text().strip() for edit in editors))
 
     def advance():
@@ -231,6 +232,7 @@ def choose_time_folders(parent):
         if matched:
             selection = plan
             confirm.setText(f'导入 {matched} 帧')
+            confirm.setIcon(icon('folder-time', role='on_accent'))
         else:
             confirm.setEnabled(False)
 

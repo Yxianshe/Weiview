@@ -1,13 +1,13 @@
 """FLIM inspector layout shared by the 3D workspace and the standalone viewer."""
 from PyQt5 import QtCore, QtWidgets
 
-from weiview.app.widgets import note
+from weiview.app.widgets import action_button, icon, note
 from weiview.scalar.scalar_controls import IntensityHistogram, PaletteCombo, RangeBar, ScalarHistogram
 
 
-def _page(tabs, title):
+def _page(tabs, title, symbol):
     page = QtWidgets.QWidget()
-    tabs.addTab(page, title)
+    tabs.addTab(page, icon(symbol), title)
     layout = QtWidgets.QVBoxLayout(page)
     layout.setContentsMargins(8, 8, 8, 8)
     layout.setSpacing(5)
@@ -64,8 +64,8 @@ def _details(layout, label):
 
 
 def _sources(d, layout):
-    d.open_folder = QtWidgets.QPushButton('选择数值切片文件夹…')
-    d.open_file = QtWidgets.QPushButton('选择数值体文件…')
+    d.open_folder = action_button('选择数值切片文件夹…', 'folder-stack')
+    d.open_file = action_button('选择数值体文件…', 'volume')
     layout.addWidget(d.open_folder)
     layout.addWidget(d.open_file)
     d.value_name = _edit('数值名称', '数值')
@@ -84,7 +84,8 @@ def _colors(d, layout, default_percentiles):
     _row(layout, '伪彩', d.palette)
     d.lifetime_low = _edit('下限', 1)
     d.lifetime_high = _edit('上限', 4)
-    d.auto_button = QtWidgets.QPushButton('自动')
+    d.auto_button = action_button('自动', 'scan-line')
+    d.auto_button.setProperty('compact', True)
     d.auto_button.setToolTip('按有效信号百分位设置范围，也可双击色带。')
     _row(layout, '色阶范围', d.lifetime_low, QtWidgets.QLabel('–'), d.lifetime_high, d.auto_button)
     d.scalar_range = ScalarHistogram()
@@ -109,9 +110,14 @@ def _colors(d, layout, default_percentiles):
 
 
 def _signal(d, layout, presets, opacity):
-    d.render_preset = _combo('FLIM 渲染预设', [('自定义', None)] + [(v[0], k) for k, v in presets.items()])
+    # Show the mode in the next row. Keep the full preset name in the popup tooltip.
+    d.render_preset = _combo('FLIM 渲染预设', [('自定义', None)] +
+                             [(v[0].split(' · ')[0], k) for k, v in presets.items()])
+    for i, values in enumerate(presets.values(), 1):
+        d.render_preset.setItemData(i, values[0], QtCore.Qt.ToolTipRole)
     d.render_preset.setToolTip('套用三维方式、Gamma 和不透明度。保留强度范围、寿命色阶、色表和阈值。')
-    d.compare_preset = QtWidgets.QPushButton('对比')
+    d.compare_preset = action_button('对比', 'columns-2')
+    d.compare_preset.setProperty('compact', True)
     d.compare_preset.setToolTip('切换应用预设前后的显示参数。')
     _row(layout, '渲染预设', d.render_preset, d.compare_preset)
     d.volume_mode = _combo('三维显示', [('最亮信号 · MIP', 'brightest'), ('透明叠加 · Blend', 'composite'),
@@ -170,7 +176,11 @@ def build_settings(dialog, presets, opacity, percentiles):
     body = QtWidgets.QVBoxLayout(dialog.settings_widget)
     tabs = dialog.settings_tabs = QtWidgets.QTabWidget()
     body.addWidget(tabs)
-    data, color, signal, depth = [_page(tabs, name) for name in ('配对', '色阶', '强度', '深度')]
+    tabs.setIconSize(QtCore.QSize(16, 16))
+    data = _page(tabs, '配对', 'flim')
+    color = _page(tabs, '色阶', 'palette')
+    signal = _page(tabs, '强度', 'chart-no-axes-column')
+    depth = _page(tabs, '深度', 'layers')
     _sources(dialog, data)
     _colors(dialog, color, percentiles)
     _signal(dialog, signal, presets, opacity)

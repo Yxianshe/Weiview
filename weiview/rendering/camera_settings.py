@@ -5,7 +5,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from weiview.animation.animation_core import _camera, camera_view_angle
 from weiview.app.screen_layout import fit_dialog_size
-from weiview.app.widgets import NoWheelEdits, heading, note
+from weiview.app.widgets import NoWheelEdits, heading, note, action_button
 
 
 class CameraSettingsDialog(QtWidgets.QDialog):
@@ -91,8 +91,7 @@ class CameraSettingsDialog(QtWidgets.QDialog):
         actions = QtWidgets.QHBoxLayout(footer)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.addStretch()
-        self.apply_button = QtWidgets.QPushButton('应用')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('应用', 'check', role='primary')
         self.apply_button.clicked.connect(self.accept)
         self.cancel_button = QtWidgets.QPushButton('取消')
         self.cancel_button.clicked.connect(self.reject)

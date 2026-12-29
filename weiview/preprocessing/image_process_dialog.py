@@ -5,9 +5,11 @@ from PyQt5 import QtWidgets
 
 from weiview.preprocessing.image_process_core import normalize_parameters
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, ImageComparisonDialog, _label, _metadata
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button, icon
 
 
+_METHOD_ICONS = {'gaussian': 'chart-spline', 'median': 'filter', 'background': 'eraser',
+                 'normalize': 'scaling', 'deconvolution': 'focus'}
 _METHODS = {
     'gaussian': ('高斯平滑', '标准差',
                  'Gaussian 高斯平滑：XYZ 为各轴标准差；反射边界，截断范围为 4 倍标准差。'),
@@ -29,7 +31,7 @@ class ImageProcessDialog(ImageProcessWindow):
     def __init__(self, dataset, channel, frame, parameters=None, parent=None):
         super().__init__(parent)
         self.setModal(True)
-        self._shell('图像处理 · 配置', (600, 740))
+        self._shell('图像处理 · 配置', (600, 682))
         options = normalize_parameters({})
         options.update(parameters or {})
         scope = QtWidgets.QGroupBox('处理范围')
@@ -38,10 +40,6 @@ class ImageProcessDialog(ImageProcessWindow):
         selection.addWidget(_metadata(dataset), 0, 0, 1, 2)
         self.content.addWidget(scope)
         allocation = math.prod(dataset.shape) * 8
-        allocation_hint = _label(
-            f'输出为完整 TCZYX float64：分配 {allocation} 字节（{allocation / 1024**3:.6g} GiB）。'
-            '运行时还需保留原图与每体积的滤波缓冲；取消将在滤波调用前后及迭代之间检查，'
-            '不能中断一次正在运行的滤波调用。')
         parameters_group = QtWidgets.QGroupBox('处理参数')
         self.content.addWidget(parameters_group)
         form = QtWidgets.QFormLayout(parameters_group)
@@ -51,7 +49,7 @@ class ImageProcessDialog(ImageProcessWindow):
         self.methodCombo = QtWidgets.QComboBox()
         self.methodCombo.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         for method, (title, _, _) in _METHODS.items():
-            self.methodCombo.addItem(title, method)
+            self.methodCombo.addItem(icon(_METHOD_ICONS[method]), title, method)
         self.methodCombo.setCurrentIndex(self.methodCombo.findData(options['method']))
         self.methodCombo.setAccessibleName('处理方法')
         form.addRow('处理方法', self.methodCombo)
@@ -109,17 +107,25 @@ class ImageProcessDialog(ImageProcessWindow):
         selection.addWidget(self.use_roiCheck, 3, 0, 1, 2)
         self.method_description = _label('')
         form.addRow(self.method_description)
-        self.content.addWidget(allocation_hint)
-        self.content.addWidget(_label(
-            '图像单位的 XYZ 参数先分别除以 XYZ 间距，换算成体素；voxel 参数直接按各轴使用。'
-            'ROI 独立处理，滤波在 ROI 边缘反射；未选通道、时间帧和 ROI 外的原始值精确保留。'
-            '非有限输入值在计算中替换为 0，源图保持不变；无法无损表示为 float64 的值将报错。'))
-        self.status = _label('配置期间不读取图像；点击“计算预览”后由主窗口计算。')
+        memory = QtWidgets.QHBoxLayout()
+        memory.addWidget(_label(f'输出 {allocation / 1024**2:.4g} MiB · float64\n另需原图与滤波缓冲空间。'), 1)
+        self.details_toggle = action_button('计算说明', 'circle-help')
+        self.details_toggle.setCheckable(True)
+        memory.addWidget(self.details_toggle)
+        self.content.addLayout(memory)
+        self.details = _label(
+            f'输出完整 TCZYX 数据，分配 {allocation} 字节。单次滤波结束或迭代间可以取消。\n'
+            '图像单位按各轴间距换算成体素。ROI 独立处理，边缘采用反射边界。'
+            '未选通道、时间帧和 ROI 外的原值保留。\n'
+            '计算时非有限输入按 0 处理。无法无损表示为 float64 的值会报错。')
+        self.details.hide()
+        self.details_toggle.toggled.connect(self.details.setVisible)
+        self.content.addWidget(self.details)
+        self.status = _label('点击“计算预览”后读取图像，可在对比窗口决定是否应用。')
         self.content.addWidget(self.status)
         self.content.addStretch()
         self.footer.addStretch()
-        self.compute_button = QtWidgets.QPushButton('计算预览')
-        self.compute_button.setProperty('role', 'primary')
+        self.compute_button = action_button('计算预览', 'eye', role='primary')
         self.cancel_button = QtWidgets.QPushButton('取消')
         self.footer.addWidget(self.compute_button)
         self.footer.addWidget(self.cancel_button)

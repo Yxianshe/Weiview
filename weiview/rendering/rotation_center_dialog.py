@@ -2,7 +2,7 @@
 from PyQt5 import QtWidgets
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
 from weiview.rendering.orbit_core import validate_center
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button
 
 
 class RotationCenterDialog(ImageProcessWindow):
@@ -19,11 +19,11 @@ class RotationCenterDialog(ImageProcessWindow):
         for axis,value in zip('XYZ',center if center is not None else self._focal):
             field=ParameterNumber(value);field.setAccessibleName('固定旋转中心 '+axis);self.coordinates[axis]=field;coordinates.addRow(axis,field)
         self.content.addWidget(self.coordinate_box)
-        self.focal_button=QtWidgets.QPushButton('使用当前焦点');self.focal_button.setToolTip('将打开此窗口时的相机焦点复制到固定 XYZ 草稿；点击应用后生效。');self.focal_button.clicked.connect(self._use_focal);self.content.addWidget(self.focal_button)
+        self.focal_button=action_button('使用当前焦点', 'crosshair');self.focal_button.setToolTip('将打开此窗口时的相机焦点复制到固定 XYZ 草稿；点击应用后生效。');self.focal_button.clicked.connect(self._use_focal);self.content.addWidget(self.focal_button)
         self.content.addWidget(_label('自动模式随相机焦点旋转；固定中心不随选区、时间或相机平移自动跟随。取消保留原设置。'))
         self.error=_label('');self.content.addWidget(self.error);self.content.addStretch()
         self.cancel_button=QtWidgets.QPushButton('取消');self.cancel_button.clicked.connect(self.reject)
-        self.apply_button=QtWidgets.QPushButton('应用');self.apply_button.setProperty('role','primary');self.apply_button.clicked.connect(self._apply)
+        self.apply_button=action_button('应用', 'check', role='primary');self.apply_button.clicked.connect(self._apply)
         self.footer.addStretch();self.footer.addWidget(self.cancel_button);self.footer.addWidget(self.apply_button)
         for field in self.coordinates.values():field.textChanged.connect(self._validate)
         self.mode.currentIndexChanged.connect(self._mode_changed);self.mode.setCurrentIndex(self.mode.findData(center is not None));self._mode_changed();self._finish()

@@ -1,6 +1,6 @@
 """Choose an ordinary volume preset, tune its lighting and preview the draft."""
 from PyQt5 import QtCore, QtWidgets
-from weiview.app.widgets import spin
+from weiview.app.widgets import spin, action_button
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
 from weiview.rendering.render_modes import RENDER_MODES, RENDER_MODE_LABELS
 from weiview.rendering.volume_lighting import (LIGHTING_FIELDS, LIT_VOLUME_MODES, VOLUME_PRESETS,
@@ -48,12 +48,11 @@ class VolumeLightingDialog(ImageProcessWindow):
         self.content.addWidget(self.lighting)
         self.content.addWidget(self.shadow)
         self.content.addStretch()
-        self.preview_button = QtWidgets.QPushButton('预览')
+        self.preview_button = action_button('预览', 'eye')
         self.preview_button.clicked.connect(lambda: self.previewRequested.emit(self.parameters()))
         cancel = QtWidgets.QPushButton('取消')
         cancel.clicked.connect(self.reject)
-        self.apply_button = QtWidgets.QPushButton('应用')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('应用', 'check', role='primary')
         self.apply_button.clicked.connect(self.accept)
         self.footer.addWidget(self.preview_button)
         self.footer.addStretch()

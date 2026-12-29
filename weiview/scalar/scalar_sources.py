@@ -46,7 +46,7 @@ def load_selected_pair(intensity_source, value_source, *, cancel=None, value_pat
 
 def install_sources(pane):
     from PyQt5 import QtCore, QtWidgets
-    from weiview.app.widgets import ElidedHeading, icon, note
+    from weiview.app.widgets import ElidedHeading, icon, note, action_button
     from weiview.data_io.multiple_data import active_source_entry, scene_sources, source_display_name
     from weiview.data_io.multiple_open import activate_volume, open_paths, open_tiff_sequence
     class SourcesPanel(QtWidgets.QFrame):
@@ -89,12 +89,13 @@ def install_sources(pane):
             self.add_button.setMenu(self.add_menu)
             self.add_button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
             row.addWidget(self.add_button, 1)
-            self.swap_button = QtWidgets.QPushButton('互换')
+            self.swap_button = action_button('', 'arrow-right-left')
+            self.swap_button.setProperty('compact', True)
+            self.swap_button.setAccessibleName('互换强度和寿命来源')
             self.swap_button.setToolTip('互换强度和寿命来源，点击“应用配对”后生效。')
             self.swap_button.clicked.connect(self.swap_sources)
             row.addWidget(self.swap_button)
-            self.merge = QtWidgets.QPushButton('应用配对')
-            self.merge.setProperty('role', 'primary')
+            self.merge = action_button('应用配对', 'flim', role='primary')
             row.addWidget(self.merge, 1)
             self.merge.clicked.connect(self.apply_pair)
             self.time_button = QtWidgets.QPushButton(self.time_action.icon(), '按时间配对两个文件夹…')

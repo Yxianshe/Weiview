@@ -30,7 +30,7 @@ class SnapshotDialog(QtWidgets.QDialog):
         self._preview_renderer = None
         self.setWindowTitle('快照导出 · Snapshot')
         self.resize(520,760);self.setMinimumSize(360,260)
-        from weiview.app.widgets import note as hint, NoWheelEdits
+        from weiview.app.widgets import note as hint, NoWheelEdits, action_button, icon
         layout = QtWidgets.QVBoxLayout(self)
         header = QtWidgets.QFrame()
         header.setObjectName('DialogHeader')
@@ -49,7 +49,7 @@ class SnapshotDialog(QtWidgets.QDialog):
         mode = QtWidgets.QHBoxLayout()
         mode.setSpacing(6)
         mode.addWidget(self.size_mode, 1)
-        self.presets = QtWidgets.QPushButton('常用尺寸…')
+        self.presets = action_button('常用尺寸…', 'scaling')
         self.presets.setToolTip('选择常用像素尺寸后，仍可单独修改宽、高。')
         menu = QtWidgets.QMenu(self.presets)
         for size in ((1280, 720), (1920, 1080), (3840, 2160), (2048, 2048)):
@@ -82,7 +82,7 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.directory=QtWidgets.QLineEdit();self.directory.setMinimumWidth(0)
         self.directory.setPlaceholderText('选择绝对文件夹路径')
         directory_row=QtWidgets.QWidget();row=QtWidgets.QHBoxLayout(directory_row);row.setContentsMargins(0,0,0,0)
-        row.addWidget(self.directory,1);self.browse=QtWidgets.QPushButton('浏览…');row.addWidget(self.browse)
+        row.addWidget(self.directory,1);self.browse=action_button('浏览…', 'folder-open');row.addWidget(self.browse)
         dimensions = QtWidgets.QHBoxLayout()
         dimensions.setSpacing(6)
         for title, field in (('宽度', self.width_px), ('高度', self.height_px)):
@@ -127,9 +127,11 @@ class SnapshotDialog(QtWidgets.QDialog):
         self.buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('导出')
+        self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setIcon(icon('file-down', role='on_accent'))
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setProperty('role', 'primary')
         self.buttons.button(QtWidgets.QDialogButtonBox.Cancel).setText('取消')
         self.preview_button = self.buttons.addButton('预览画面', QtWidgets.QDialogButtonBox.ActionRole)
+        self.preview_button.setIcon(icon('eye'))
         self.preview_button.clicked.connect(self._preview_output)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -299,7 +301,11 @@ class SnapshotDialog(QtWidgets.QDialog):
     def set_clipboard_mode(self,enabled):
         self._clipboard=bool(enabled);self.auto_open.setEnabled(not enabled);self.remember_directory.setEnabled(not enabled)
         self.format.setEnabled(not enabled)
-        self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('复制到剪贴板' if enabled else '导出');self._update_status()
+        from weiview.app.widgets import icon
+        button = self.buttons.button(QtWidgets.QDialogButtonBox.Ok)
+        button.setText('复制到剪贴板' if enabled else '导出')
+        button.setIcon(icon('copy' if enabled else 'file-down', role='on_accent'))
+        self._update_status()
 
     def _choose_directory(self):
         path=QtWidgets.QFileDialog.getExistingDirectory(self,'选择默认输出文件夹',self.directory.text())

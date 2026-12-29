@@ -5,7 +5,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
 from weiview.app.theme import TOKENS, theme_events
 from weiview.rendering.volume_transfer import default_profile, normalize_profile
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button
 
 
 class _TransferCurve(QtWidgets.QWidget):
@@ -325,11 +325,10 @@ class VolumeTransferDialog(ImageProcessWindow):
         self.content.addWidget(self.error)
         self.content.addStretch()
 
-        self.reset_button = QtWidgets.QPushButton('重置')
+        self.reset_button = action_button('重置', 'rotate-ccw')
         self.reset_button.setToolTip('启用默认 Step 草稿；恢复打开对话框时的不透明度基线。')
         self.cancel_button = QtWidgets.QPushButton('取消')
-        self.apply_button = QtWidgets.QPushButton('应用')
-        self.apply_button.setProperty('role', 'primary')
+        self.apply_button = action_button('应用', 'check', role='primary')
         self.footer.addWidget(self.reset_button)
         self.footer.addStretch()
         self.footer.addWidget(self.cancel_button)

@@ -1,7 +1,7 @@
 """Scalar display controls hosted beside the existing scene and animation canvas."""
 from copy import deepcopy
 from PyQt5 import QtCore,QtWidgets
-from weiview.app.widgets import icon, note
+from weiview.app.widgets import icon, note, action_button
 
 
 class _SharedCanvas(QtWidgets.QWidget):
@@ -41,7 +41,8 @@ class ScalarWorkspace(QtWidgets.QWidget):
         self.enabled=QtWidgets.QCheckBox('FLIM模式');self.enabled.setChecked(True)
         self.enabled.setToolTip('在主三维画布上用数值着色；关闭后恢复原始强度通道。')
         header=QtWidgets.QHBoxLayout();header.addWidget(self.enabled)
-        self.mask_button=QtWidgets.QPushButton('区域遮罩…')
+        self.mask_button=action_button('区域遮罩…', 'roi')
+        self.mask_button.setProperty('compact', True)
         self.mask_button.setEnabled(False)
         self.mask_button.setToolTip('圈出要隐藏的区域。清除当前帧遮罩可在“编辑”菜单操作。')
         self.mask_button.clicked.connect(self.open_region_mask)
@@ -56,25 +57,34 @@ class ScalarWorkspace(QtWidgets.QWidget):
         d.settings_widget.layout().setContentsMargins(0,0,0,0)
         d.status.setMaximumHeight(d.status.fontMetrics().height()*2);layout.addWidget(d.status)
         actions=QtWidgets.QHBoxLayout();layout.addLayout(actions)
-        self.save_button=QtWidgets.QPushButton(icon('save', role='on_accent'),'保存…')
-        self.save_button.setProperty('role', 'primary')
+        self.save_button=action_button('保存…', 'save', role='primary')
         self.save_button.clicked.connect(self.open_save)
         actions.addWidget(d.live_preview);actions.addWidget(self.save_button,1)
         self.more_button=QtWidgets.QToolButton();self.more_button.setIcon(icon('settings-2'));self.more_button.setText('更多')
         self.more_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon);self.more_button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.more_button.setStyleSheet('QToolButton::menu-indicator { image: none; width: 0px; }')
         menu=QtWidgets.QMenu(self.more_button)
-        self.projection_action=menu.addAction('XY 数值投影…',self.show_projection)
-        menu.aboutToShow.connect(lambda:self.projection_action.setEnabled(d.result is not None and not d.running))
-        copy_scale=menu.addAction('复制寿命色阶', self.copy_lifetime_scale)
-        paste_scale=menu.addAction('应用已复制的色阶', self.paste_lifetime_scale)
-        def update_scale_actions():
-            ready=d.data is not None and not d.running and not host.busy
+        self.projection_action=menu.addAction(icon('view-xy'), 'XY 数值投影…', self.show_projection)
+        menu.addSeparator()
+        copy_scale=menu.addAction(icon('copy'), '复制寿命色阶', self.copy_lifetime_scale)
+        paste_scale=menu.addAction(icon('clipboard-paste'), '应用已复制的色阶', self.paste_lifetime_scale)
+        menu.addSeparator()
+        commands = []
+        for button, symbol in ((d.apply_button, 'refresh-cw'), (d.load_button, 'folder-open'),
+                               (d.numeric_button, 'file-chart-column'), (d.export_button, 'file-down')):
+            commands.append((menu.addAction(icon(symbol), button.text(), button.click), button))
+            button.hide()
+
+        def update_actions():
+            idle = not d.running and not host.busy
+            ready = d.data is not None and idle
+            self.projection_action.setEnabled(idle and d.result is not None)
             copy_scale.setEnabled(ready)
             paste_scale.setEnabled(ready and getattr(host, '_copied_flim_scale', None) is not None)
-        menu.aboutToShow.connect(update_scale_actions)
-        for button in (d.apply_button,d.load_button,d.numeric_button,d.export_button):
-            menu.addAction(button.text(),button.click);button.hide()
+            for action, button in commands:
+                action.setEnabled(idle and button.isEnabled())
+
+        menu.aboutToShow.connect(update_actions)
         d.save_button.hide()
         self.more_button.setMenu(menu);actions.addWidget(self.more_button)
         self.enabled.toggled.connect(self._enabled_changed)
@@ -90,11 +100,11 @@ class ScalarWorkspace(QtWidgets.QWidget):
         tabs.setObjectName('FlimSettingsTabs');tabs.setMinimumHeight(80)
         tabs.tabBar().setExpanding(True)
         for index in range(tabs.count()):
-            page,title=tabs.widget(index),tabs.tabText(index)
+            page, title, glyph = tabs.widget(index), tabs.tabText(index), tabs.tabIcon(index)
             scroll=QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True);scroll.setFrameShape(scroll.NoFrame)
             for widget in (scroll,scroll.viewport(),page):widget.setObjectName('FlimSettingsSurface')
-            tabs.removeTab(index);scroll.setWidget(page);tabs.insertTab(index,scroll,title)
+            tabs.removeTab(index);scroll.setWidget(page);tabs.insertTab(index,scroll,glyph,title)
         tabs.setCurrentIndex(0)
         host.sections.scalar_provider=self
 
@@ -566,8 +576,12 @@ class ScalarWorkspace(QtWidgets.QWidget):
             window.resize(800,700);window.setMinimumSize(360,260)
             layout=QtWidgets.QVBoxLayout(window);layout.addWidget(d.canvas,1)
             row=QtWidgets.QHBoxLayout();layout.addLayout(row)
-            for text,fn in [('导出图片…',self.export_projection_image),('导出数值…',d.export_numeric),('关闭',window.close)]:
-                button=QtWidgets.QPushButton(text);button.clicked.connect(fn);row.addWidget(button)
+            for text, symbol, fn in [('导出图片…', 'file-down', self.export_projection_image),
+                                     ('导出数值…', 'file-chart-column', d.export_numeric)]:
+                button=action_button(text, symbol);button.clicked.connect(fn);row.addWidget(button)
+            close = QtWidgets.QPushButton('关闭')
+            close.clicked.connect(window.close)
+            row.addWidget(close)
             self._projection_window=window;fit_dialog_size(window)
         self._projection_window.show()
 

@@ -4,7 +4,7 @@ import math
 from PyQt5 import QtCore,QtWidgets
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, ImageComparisonDialog, _label, _metadata
 from weiview.preprocessing.measured_psf_workflow import normalize_parameters, _DEFAULTS
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button
 
 
 class MeasuredPSFDialog(ImageProcessWindow):
@@ -16,7 +16,7 @@ class MeasuredPSFDialog(ImageProcessWindow):
         form=QtWidgets.QFormLayout();form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self.psf_path=QtWidgets.QLineEdit(options['psf_path']);self.psf_path.setMinimumWidth(0)
         row=QtWidgets.QWidget();layout=QtWidgets.QHBoxLayout(row);layout.setContentsMargins(0,0,0,0)
-        layout.addWidget(self.psf_path,1);self.browse_button=QtWidgets.QPushButton('浏览…');layout.addWidget(self.browse_button)
+        layout.addWidget(self.psf_path,1);self.browse_button=action_button('浏览…', 'folder-open');layout.addWidget(self.browse_button)
         self.browse_button.clicked.connect(self._browse);form.addRow('PSF文件',row)
         self.psf_channel=self._spin(options['psf_channel']+1,1);self.psf_frame=self._spin(options['psf_frame']+1,1)
         form.addRow('PSF通道 C（从1开始）',self.psf_channel);form.addRow('PSF时间 T（从1开始）',self.psf_frame)
@@ -44,7 +44,7 @@ class MeasuredPSFDialog(ImageProcessWindow):
         size=math.prod(dataset.shape)*8
         self.content.addWidget(_label(f'完整TCZYX输出float64需{size}字节，另需原图、PSF频域缓存和逐体积工作缓冲；这不是总内存上限。取消在FFT调用及迭代之间检查，单次FFT不能中途打断。'))
         self.status=_label('');self.content.addWidget(self.status);self.content.addStretch()
-        self.compute_button=QtWidgets.QPushButton('计算预览');self.compute_button.setProperty('role','primary')
+        self.compute_button=action_button('计算预览', 'eye', role='primary')
         self.cancel_button=QtWidgets.QPushButton('取消');self.cancel_button.clicked.connect(self.reject)
         self.compute_button.clicked.connect(self.accept);self.footer.addStretch();self.footer.addWidget(self.compute_button);self.footer.addWidget(self.cancel_button)
         for edit in [self.psf_path,*self.origin_fields]:edit.textChanged.connect(self._validate)

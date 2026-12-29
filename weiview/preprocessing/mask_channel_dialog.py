@@ -8,7 +8,7 @@ from PyQt5 import QtCore,QtGui,QtWidgets
 from weiview.data_io.data import VolumeDataset, sample_range
 from weiview.preprocessing.mask_channel_core import normalize_parameters, compute_channel
 from weiview.app.screen_layout import fit_dialog_size
-from weiview.app.widgets import Sections, heading, note
+from weiview.app.widgets import Sections, heading, note, action_button
 from weiview.app.theme import TOKENS, theme_events
 
 
@@ -108,9 +108,9 @@ class MaskChannelDialog(QtWidgets.QDialog):
         split.setStretchFactor(1,1);split.setSizes([330,700])
         self.status=note('预览不会改变主场景。');self.status.setMaximumHeight(64);outer.addWidget(self.status)
         footer=QtWidgets.QHBoxLayout();outer.addLayout(footer)
-        self.preview_button=QtWidgets.QPushButton('计算预览');self.preview_button.setProperty('role','run')
-        self.apply_button=QtWidgets.QPushButton('追加新通道');self.apply_button.setProperty('role','primary')
-        self.export_button=QtWidgets.QPushButton('独立导出…');self.cancel_button=QtWidgets.QPushButton('取消计算');self.close_button=QtWidgets.QPushButton('关闭')
+        self.preview_button=action_button('计算预览', 'eye', role='run')
+        self.apply_button=action_button('追加新通道', 'plus', role='primary')
+        self.export_button=action_button('独立导出…', 'file-down');self.cancel_button=QtWidgets.QPushButton('取消计算');self.close_button=QtWidgets.QPushButton('关闭')
         for button in (self.preview_button,self.apply_button,self.export_button,self.cancel_button):footer.addWidget(button)
         footer.addStretch();footer.addWidget(self.close_button)
         for field in (self.source_channel,self.frames,self.mode,self.inside_mode,self.outside_mode,self.distance_dtype):field.currentIndexChanged.connect(self.changed)

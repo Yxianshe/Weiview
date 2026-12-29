@@ -6,7 +6,7 @@ from weiview.app.theme import TOKENS
 
 from weiview.data_io.data import sample_range
 from weiview.app.screen_layout import fit_dialog_size
-from weiview.app.widgets import NoWheelEdits, Sections, heading, note
+from weiview.app.widgets import NoWheelEdits, Sections, action_button, heading, icon, note
 
 
 def _label(text):
@@ -220,7 +220,8 @@ class ImageComparisonDialog(ImageProcessWindow):
         self.time_spin.setToolTip('同时切换原图和结果的时间帧，保留 XYZ 位置。')
         controls.addWidget(self.time_spin)
         self.plane = QtWidgets.QComboBox()
-        self.plane.addItems(('XY', 'XZ', 'YZ'))
+        for plane in ('XY', 'XZ', 'YZ'):
+            self.plane.addItem(icon('view-' + plane.lower()), plane)
         self.plane.setAccessibleName('对比切面')
         controls.addWidget(self.plane)
         self.xyz = QtWidgets.QCheckBox('三切面')
@@ -235,7 +236,7 @@ class ImageComparisonDialog(ImageProcessWindow):
         controls.addWidget(self.individual_levels)
         self.profile_toggle = QtWidgets.QCheckBox('信号剖面')
         controls.addWidget(self.profile_toggle)
-        self.details_toggle = QtWidgets.QPushButton('参数与范围')
+        self.details_toggle = action_button('参数与范围', 'sliders-horizontal')
         self.details_toggle.setCheckable(True)
         self.details_toggle.toggled.connect(self.details.setVisible)
         controls.addWidget(self.details_toggle)
@@ -245,12 +246,14 @@ class ImageComparisonDialog(ImageProcessWindow):
         comparison = self.comparison = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.comparison_controls = toolbar
         comparison.setChildrenCollapsible(False)
+        comparison.setHandleWidth(9)
         self.readouts = []
         for title, dataset, sections in (('原图', source, self.before), ('结果', derived, self.after)):
             group = QtWidgets.QWidget()
             group_layout = QtWidgets.QVBoxLayout(group)
             group_layout.setContentsMargins(0, 0, 0, 0)
             header = QtWidgets.QHBoxLayout()
+            header.setContentsMargins(0, 0, 8, 0)
             header.addWidget(heading(title))
             value = _label('')
             value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
@@ -289,14 +292,13 @@ class ImageComparisonDialog(ImageProcessWindow):
 
         self.policy = _label(policy_text or '应用后需重新分析。Ctrl+Z 恢复原图、分析和 FLIM 配对。')
         self.layout().insertWidget(self.layout().count() - 1, self.policy)
-        self.fit_button = QtWidgets.QPushButton('适应窗口')
+        self.fit_button = action_button('适应窗口', 'maximize')
         self.fit_button.clicked.connect(self.before.fit_canvases)
         self.fit_button.clicked.connect(self.after.fit_canvases)
         self.footer.addWidget(self.fit_button)
         self.footer.addStretch()
-        self.apply_button = QtWidgets.QPushButton('应用到工作区')
-        self.apply_button.setProperty('role', 'primary')
-        self.export_button = QtWidgets.QPushButton('导出结果')
+        self.apply_button = action_button('应用到工作区', 'check', role='primary')
+        self.export_button = action_button('导出结果', 'file-down')
         self.close_button = QtWidgets.QPushButton('关闭预览')
         for button in (self.apply_button, self.export_button, self.close_button):
             self.footer.addWidget(button)
@@ -348,8 +350,8 @@ class ImageComparisonDialog(ImageProcessWindow):
         for view, label in zip((self.before, self.after), self.readouts):
             x, y, z = view.indices
             value = view.dataset.data[view.t, self.channel, z, y, x]
-            label.setText(f'XYZ  {x}, {y}, {z}    ·    {value:.6g}')
-            label.setToolTip(f'光标处原始值 {value}，XYZ 为从 0 开始的体素索引。')
+            label.setText(f'XYZ  {x + 1}, {y + 1}, {z + 1}   ·   {value:.6g}')
+            label.setToolTip(f'与切片滑条一致，XYZ 从 1 开始。数组索引 [{z}, {y}, {x}]（ZYX），原始值 {value}。')
         self.profile.update()
 
     def _link_position(self,source,target):

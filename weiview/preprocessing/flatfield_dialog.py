@@ -5,7 +5,7 @@ from PyQt5 import QtWidgets
 
 from weiview.preprocessing.flatfield_workflow import normalize_parameters
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, ImageComparisonDialog, _label, _metadata
-from weiview.app.widgets import ParameterNumber
+from weiview.app.widgets import ParameterNumber, action_button
 
 
 _REFERENCE_FILTER = '参考图像 (*.tif *.tiff *.npy *.npz *.ims)'
@@ -48,7 +48,7 @@ class FlatFieldDialog(_FlatFieldWindow):
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(6)
             row_layout.addWidget(editor, 1)
-            browse = QtWidgets.QPushButton('浏览…')
+            browse = action_button('浏览…', 'folder-open')
             browse.setAccessibleName('浏览' + name)
             browse.clicked.connect(lambda checked=False, field=editor: self._browse(field))
             row_layout.addWidget(browse)
@@ -88,8 +88,7 @@ class FlatFieldDialog(_FlatFieldWindow):
         self.content.addWidget(self.status)
         self.content.addStretch()
         self.footer.addStretch()
-        self.compute_button = QtWidgets.QPushButton('计算预览')
-        self.compute_button.setProperty('role', 'primary')
+        self.compute_button = action_button('计算预览', 'eye', role='primary')
         self.cancel_button = QtWidgets.QPushButton('取消')
         self.footer.addWidget(self.compute_button)
         self.footer.addWidget(self.cancel_button)

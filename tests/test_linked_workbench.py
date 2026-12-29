@@ -46,6 +46,60 @@ def test_control_icons_follow_the_theme_without_recoloring_the_application(host,
         theme.apply_theme(app, original)
 
 
+def test_dialog_actions_and_flim_tabs_follow_the_theme(host, app):
+    from weiview.app import theme
+    from weiview.app.widgets import icon
+    from weiview.animation.animation import AnimationDialog
+    from weiview.preprocessing.image_process_dialog import ImageProcessDialog
+    from weiview.data_io.multiple_data import source_entry
+    from test_multiple_flim_ui import volumes
+
+    original = theme.current_theme()
+    sources = volumes()
+    host.set_dataset(sources[0])
+    host._volume_sources = [source_entry(source) for source in sources]
+    host.open_lifetime()
+    pane = host.scalar_workspace
+    controller = pane.controller
+    tabs = controller.settings_tabs
+    menu = pane.more_button.menu()
+    processing = ImageProcessDialog(sources[0], 0, 0, parent=host)
+    animation = AnimationDialog(host)
+    try:
+        animation.show()
+        host.view.orient('XY')
+        animation.record()
+        host.view.orient('YZ')
+        animation.record()
+        assert all(face in animation.table.item(i, 2).text() for i, face in enumerate(('XY', 'YZ')))
+        for scheme in theme.THEME_OPTIONS:
+            theme.apply_theme(app, scheme)
+            app.processEvents()
+            assert processing.compute_button.icon().cacheKey() == icon('eye', role='on_accent').cacheKey()
+            assert animation.export_button.icon().cacheKey() == icon('video', role='on_accent').cacheKey()
+            assert pane.sources_panel.merge.icon().cacheKey() == icon('flim', role='on_accent').cacheKey()
+            assert pane.sources_panel.swap_button.accessibleName() == '互换强度和寿命来源'
+            page = tabs.widget(0)
+            page.resize(300, 224)
+            page.grab()
+            app.processEvents()
+            assert page.horizontalScrollBar().maximum() == 0
+            assert [tabs.tabIcon(i).cacheKey() for i in range(tabs.count())] == [
+                icon(name).cacheKey() for name in ('flim', 'palette', 'chart-no-axes-column', 'layers')]
+            menu.aboutToShow.emit()
+            actions = {item.text(): item for item in menu.actions() if not item.isSeparator()}
+            assert all(not action.icon().isNull() for action in actions.values())
+            assert not actions[controller.numeric_button.text()].isEnabled()
+            assert actions[controller.load_button.text()].isEnabled()
+            assert actions[controller.load_button.text()].icon().cacheKey() == icon('folder-open').cacheKey()
+        pane.sources_panel.swap_button.click()
+        assert pane.sources_panel.intensity.currentIndex() == 1
+    finally:
+        animation.reject()
+        processing.reject()
+        theme.apply_theme(app, original)
+
+
 def test_toolbar_restores_paired_view_labels_as_space_allows(host, app):
     host.set_dataset(dataset())
     host.show()

@@ -12,7 +12,7 @@ from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
 from matplotlib.font_manager import FontProperties
 from weiview.scalar.lifetime_rendering import LifetimeVolumeView
-from weiview.app.widgets import Job, NoWheelEdits, heading, note
+from weiview.app.widgets import Job, NoWheelEdits, action_button, heading, icon, note
 from weiview.data_io.data import sample_range, histogram
 from weiview.app.screen_layout import fit_dialog_size
 from weiview.scalar.scalar_settings import build_settings
@@ -188,25 +188,28 @@ class LifetimeDialog(QtWidgets.QDialog):
         volume_page=QtWidgets.QWidget();v=QtWidgets.QVBoxLayout(volume_page);v.setContentsMargins(0,0,0,0)
         nav=QtWidgets.QHBoxLayout()
         self.view=view if view is not None else LifetimeVolumeView()
-        self.zoom_in=QtWidgets.QPushButton('+');self.zoom_out=QtWidgets.QPushButton('−')
+        self.zoom_in=action_button('', 'zoom-in');self.zoom_out=action_button('', 'zoom-out')
         for button,factor,title in ((self.zoom_in,1.25,'放大三维画面'),(self.zoom_out,.8,'缩小三维画面')):
+            button.setObjectName('ZoomButton')
             button.setFixedWidth(34);button.setAccessibleName(title);button.setToolTip(title+'；也可使用滚轮缩放。')
             button.clicked.connect(lambda _,value=factor:self.view.zoom(value));nav.addWidget(button)
-        for label,fn in [('适应',lambda:self.view.fit()),('重置',lambda:self.view.fit(isometric=True)),
-            ('XY',lambda:self.view.orient('XY')),('XZ',lambda:self.view.orient('XZ')),('YZ',lambda:self.view.orient('YZ'))]:
-            b=QtWidgets.QPushButton(label);b.clicked.connect(fn);nav.addWidget(b)
-        v.addLayout(nav);v.addWidget(self.view,1);self.tabs.addTab(volume_page,'三维体')
+        for label,symbol,fn in [('适应','maximize',lambda:self.view.fit()),('重置','view-reset',lambda:self.view.fit(isometric=True)),
+            ('XY','view-xy',lambda:self.view.orient('XY')),('XZ','view-xz',lambda:self.view.orient('XZ')),('YZ','view-yz',lambda:self.view.orient('YZ'))]:
+            b=action_button(label, symbol);b.clicked.connect(fn);nav.addWidget(b)
+        v.addLayout(nav);v.addWidget(self.view,1);self.tabs.addTab(volume_page,icon('volume'),'三维体')
         self.figure=Figure(figsize=(6,5));self.canvas=FigureCanvasQTAgg(self.figure)
         self.canvas.setMinimumSize(0,0);self.canvas.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Ignored)
-        self.tabs.addTab(self.canvas,'XY 数值投影')
+        self.tabs.addTab(self.canvas,icon('view-xy'),'XY 数值投影')
         status_row=QtWidgets.QHBoxLayout();outer.addLayout(status_row)
         self.status=note('');self.status.setWordWrap(True);self.status.setTextFormat(QtCore.Qt.PlainText);status_row.addWidget(self.status,1)
         self.live_preview=QtWidgets.QCheckBox('即时刷新');self.live_preview.setChecked(True);status_row.addWidget(self.live_preview)
         self.live_preview.setToolTip('选择和拖动自动刷新；数值输入完成后按回车或离开输入框。关闭后使用立即刷新。')
         self.footer_widget=QtWidgets.QWidget();footer=QtWidgets.QGridLayout(self.footer_widget);footer.setContentsMargins(0,0,0,0)
-        self.apply_button=QtWidgets.QPushButton('立即刷新');self.apply_button.setProperty('role','primary')
-        self.export_button=QtWidgets.QPushButton('导出图片…');self.numeric_button=QtWidgets.QPushButton('导出投影数值…')
-        self.save_button=QtWidgets.QPushButton('保存路径与设置…');self.load_button=QtWidgets.QPushButton('打开显示设置…')
+        self.apply_button=action_button('立即刷新', 'refresh-cw', role='primary')
+        self.export_button=action_button('导出图片…', 'file-down')
+        self.numeric_button=action_button('导出投影数值…', 'file-chart-column')
+        self.save_button=action_button('保存路径与设置…', 'save')
+        self.load_button=action_button('打开显示设置…', 'folder-open')
         self.save_button.setToolTip('只保存源文件地址、标定与显示设置；再次打开时重新读取文件，不复制强度或标量数组。')
         close=QtWidgets.QPushButton('关闭')
         for n,b in enumerate((self.apply_button,self.export_button,self.numeric_button,self.save_button,self.load_button,close)):
