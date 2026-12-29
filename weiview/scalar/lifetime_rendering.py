@@ -105,7 +105,9 @@ class LifetimeVolumeView(VolumeView):
 
 def set_scalar_display(view,result,*,reset=False):
     view.initialize();view.navigation.stop()
+    view._volume_grid = None
     view.scalar_result=result
+    view.volumeGridChanged.emit()
     view.step=1
     # Raw intensity LUT-coordinate shader patches do not apply to RGBA bytes.
     shader=view.volume.GetShaderProperty()

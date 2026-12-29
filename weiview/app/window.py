@@ -466,6 +466,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.pages=QtWidgets.QStackedWidget()
         self.pages.currentChanged.connect(self.external_view_changed)
         self.view=VolumeView()
+        self.view.volumeGridChanged.connect(self._volume_grid_changed)
         self._roi_drag_position=None
         self.view.roi.boundsChanged.connect(self._preview_roi_bounds)
         self.view.roi.boundsCommitted.connect(self._record_roi_bounds)
@@ -611,7 +612,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.volume_quality=QtWidgets.QComboBox();self.volume_quality.setAccessibleName('体渲染质量')
         for label,key in [('快速','fast'),('均衡','balanced'),('精细','fine')]:self.volume_quality.addItem(label,key)
         self.volume_quality.setCurrentIndex(1)
-        self.volume_quality.setToolTip('精细模式在 192 MiB 纹理预算内保留普通体数据的原始体素网格，并加密光线采样。\n拖动时仍自适应。超出预算时显示预览步长。')
+        self.volume_quality.setToolTip('普通体数据按通道数和像素类型分配纹理。快速和均衡使用 96 MB，精细使用 192 MiB。\n超出预算时可框选 ROI，松手后优先显示区域内的原始体素。')
+        self.volume_grid_hint = note('')
+        self.volume_grid_hint.hide()
+        render_layout.addWidget(self.volume_grid_hint)
         self.scene_light_intensity=spin(1,0,5,2);self.scene_light_intensity.setAccessibleName('场景光源强度')
         self.scene_light_intensity.setToolTip('相机随动光源强度；在光照体渲染和有光照的表面上生效。场景树中可开关光源。')
         self.scene_frame_style=QtWidgets.QComboBox();self.scene_frame_style.setAccessibleName('边框样式')
@@ -1570,14 +1574,26 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.dataset_label.setText(f'{name}    ·    {x} × {y} × {z}    ·    C {d.n_channels}   T {d.n_frames}'+suffix,
                                    compact=(f'{name}  ·  {compact}',compact,f'{x}×{y}×{z}'))
 
+    def _volume_grid_changed(self):
+        info = self.view.volume_grid_info()
+        show = info is not None and (info['cropped'] or self.view.step > 1)
+        self.volume_grid_hint.setVisible(show)
+        if show:
+            size = ' × '.join(map(str, info['stride_xyz']))
+            text = {'block_max': f'{size} 块内最亮', 'block_mean': f'{size} 块内均值',
+                    'native': '原始体素'}[info['sampling']]
+            self.volume_grid_hint.setText(('ROI · ' if info['cropped'] else '预览 · ') + text)
+            self.volume_grid_hint.setToolTip('按 X、Y、Z 显示每块大小。仅影响三维预览、快照和动画。测量和原始数据不变。')
+
     def render_data(self,reset=False,*,preview_frame=False):
         ids=self.render_ids()
         self.sections.channel_ids=ids
         scalar=self.scalar_workspace
         if scalar is None or not scalar.render(reset,preview_frame=preview_frame):
-            self.view.set_data([self.dataset.volume(self.current_frame,c) for c in ids],self.dataset.spacing,[self.channels[c] for c in ids],reset,unit=self.dataset.unit)
+            self.view.set_data([self.dataset.volume(self.current_frame,c) for c in ids],self.dataset.spacing,
+                               [self.channels[c] for c in ids],reset,unit=self.dataset.unit,crop=self._crop_planes())
         if self.clip_enabled:self._update_roi_display()
-        if self.view.step>1:self.statusBar().showMessage(f'显示预览步长 {self.view.step}；分析与数据导出仍使用完整分辨率')
+        if self.view.step>1:self.statusBar().showMessage(self.volume_grid_hint.text()+'。框选较小 ROI 可查看细节。', 6000)
 
     def channel_selected(self,c,*,reset_thresholds=True,refresh_histogram=True):
         if self._building or self.dataset is None or c<0:return
@@ -2436,10 +2452,14 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if self.dataset is not None:
             self.edit_history.record_roi(self.roi_state(previous),self._roi_drag_position)
 
-    def _update_roi_display(self,*,position=None):
+    def _crop_planes(self):
         from weiview.scene.roi_box_core import world_edges
+        if self.clip_enabled and self.view.roi.bounds:
+            return world_edges(self.view.roi.bounds, self.dataset.shape[-3:], self.dataset.spacing)
+
+    def _update_roi_display(self,*,position=None):
         bounds=self.view.roi.bounds if self.clip_enabled else None
-        self.view.set_crop(world_edges(bounds,self.dataset.shape[-3:],self.dataset.spacing) if bounds else None)
+        self.view.set_crop(self._crop_planes())
         self.sections.set_display_roi(bounds,refresh=self.pages.currentWidget() is self.sections,position=position)
         if self.scalar_workspace is not None:
             self.scalar_workspace.controller.schedule_lifetime_histogram()
@@ -5927,7 +5947,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         plane=self.sections.slice_plane if section and not mode else None
         roi_state = self.roi_state()
         viewports = section_viewport_state() if section else None
-        channels=copy.deepcopy(self.channels);camera=self.view.camera_state();step=self.view.step;render_mode=self.view.mode
+        channels=copy.deepcopy(self.channels);camera=self.view.camera_state();step=1 if section else self.view.step;render_mode=self.view.mode
+        display_grid = None if section else self.view.volume_grid_info()
         scene_appearance=copy.deepcopy(self.view.scene_appearance)
         channel = self.channel_combo.currentIndex()
         colorbar_visible = not section and self.view.legend.visible
@@ -6060,6 +6081,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
                 metadata.update(captured_spatial_metadata(binding[0], roi_state, handles_visible=False),
                                 scale_bars=bars)
                 if not section:metadata['scene_appearance']=scene_appearance
+                if display_grid is not None:metadata['display_grid']=display_grid
                 if flim is not None:metadata['flim']=flim
                 save_snapshot_bundle(path, pixels, settings['dpi'], metadata)
                 self.statusBar().showMessage('已导出快照及显示参数 JSON。')

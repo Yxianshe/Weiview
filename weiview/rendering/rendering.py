@@ -16,31 +16,14 @@ INSTANCE_COLORS = np.array([[56,143,219],[224,136,66],[62,184,141],[155,110,214]
 
 VOLUME_PREVIEW_MAX_VOXELS = 24_000_000
 FINE_VOLUME_TEXTURE_BYTES = 192 * 1024**2
-_NATIVE_VOLUME_DTYPES = tuple(map(np.dtype, ('uint8', 'uint16', 'int16', 'float32')))
-
-
-def _volume_texture_dtype(volumes):
-    dtype = np.result_type(*(volume.dtype for volume in volumes))
-    return dtype if dtype in _NATIVE_VOLUME_DTYPES else np.dtype('float32')
 
 
 def prepare_image(volumes, spacing, max_voxels=VOLUME_PREVIEW_MAX_VOXELS):
-    """Build one retained VTK image, with a zero-copy scalar path when possible."""
-    shape = volumes[0].shape
-    step = max(1, math.ceil((np.prod(shape) * len(volumes) / max_voxels) ** (1/3)))
-    arrays = [v[::step, ::step, ::step] for v in volumes]
-    dtype = _volume_texture_dtype(volumes)
-    owner = (np.ascontiguousarray(arrays[0], dtype=dtype) if len(arrays) == 1 else
-             np.ascontiguousarray(np.stack(arrays, axis=-1, dtype=dtype, casting='unsafe')))
-    if np.issubdtype(owner.dtype, np.floating) and not np.isfinite(owner).all():
-        owner = np.nan_to_num(owner, copy=True)
-    image = vtk.vtkImageData()
-    image.SetDimensions(*owner.shape[:3][::-1])
-    image.SetSpacing(*(float(s) * step for s in spacing))
-    scalars = numpy_to_vtk(owner.reshape(-1, len(arrays)) if len(arrays) > 1 else owner.ravel(), deep=False)
-    scalars.SetName("intensity")
-    image.GetPointData().SetScalars(scalars)
-    return image, owner, step
+    """Build a retained MIP input, with zero-copy single-channel data when possible."""
+    from weiview.rendering.volume_grid import VolumeGrid
+    grid = VolumeGrid(volumes, spacing, max_voxels)
+    grid.select('mip')
+    return grid.image, grid.owner, max(grid.strides)
 
 
 def _surface_display_labels(labels):
@@ -257,6 +240,7 @@ class CanvasInteractor(QVTKRenderWindowInteractor):
 
 class VolumeView(QtWidgets.QWidget):
     channelsChanged = QtCore.pyqtSignal()
+    volumeGridChanged = QtCore.pyqtSignal()
     scalarGridChanged = QtCore.pyqtSignal(object)
     frameRendered = QtCore.pyqtSignal(float)
     picked = QtCore.pyqtSignal(float, float, float)
@@ -317,6 +301,7 @@ class VolumeView(QtWidgets.QWidget):
         self.frame = None
         self.objects = {}
         self.image = self.owner = None
+        self._volume_grid = None
         self.step = 1
         self.spacing = (1, 1, 1)
         self.channels = []
@@ -386,7 +371,7 @@ class VolumeView(QtWidgets.QWidget):
             if picker.Pick(x, y, 0, self.renderer):
                 self.picked.emit(*picker.GetPickPosition())
 
-    def set_data(self, volumes, spacing, channels, reset=True, max_voxels=None,*,unit=''):
+    def set_data(self, volumes, spacing, channels, reset=True, max_voxels=None,*,unit='',crop=None):
         self.clear_scalar_display()
         from weiview.rendering.volume_transfer import profile_for
         for state in channels:profile_for(state,self.mode)
@@ -394,12 +379,18 @@ class VolumeView(QtWidgets.QWidget):
         self.initialize()
         if len(volumes) > 4:
             raise ValueError("一次体渲染最多显示 4 个通道；可在通道选择中切换。")
+        from weiview.rendering.volume_grid import VolumeGrid, texture_dtype
         if max_voxels is None:
-            max_voxels = VOLUME_PREVIEW_MAX_VOXELS
-            if self.scene_appearance['volume_quality'] == 'fine':
-                itemsize = _volume_texture_dtype(volumes).itemsize
-                max_voxels = FINE_VOLUME_TEXTURE_BYTES // itemsize
-        self.image, self.owner, self.step = prepare_image(volumes, spacing, max_voxels)
+            # Keep the original float32 budget and spend fewer bytes per
+            # 8- and 16-bit component. Count every channel before upload.
+            budget = (FINE_VOLUME_TEXTURE_BYTES if self.scene_appearance['volume_quality'] == 'fine'
+                      else 4 * VOLUME_PREVIEW_MAX_VOXELS)
+            max_voxels = budget // texture_dtype(volumes).itemsize
+        grid = VolumeGrid(volumes, spacing, max_voxels)
+        grid.select(self.mode, None if self.adaptive.active else crop)
+        self.image, self.owner, self.step = grid.image, grid.owner, max(grid.strides)
+        self._volume_grid = grid
+        self._set_crop_planes(crop)
         self.mapper.SetScalarModeToDefault()
         self._display_sigma = 0.
         self.spacing = spacing
@@ -414,7 +405,7 @@ class VolumeView(QtWidgets.QWidget):
             self.frame=SceneFrame(self.renderer);self.outline=self.frame.actor
         self.frame.set_grid(volumes[0].shape,spacing,unit)
         self.frame.set_style(self.scene_appearance['frame_style'],visible=self.scene_appearance['frame_visible'])
-        self.mapper.CroppingOff()
+        self.volumeGridChanged.emit()
         if reset:
             self.fit(isometric=True)
         self.request_render()
@@ -500,6 +491,8 @@ class VolumeView(QtWidgets.QWidget):
         from weiview.rendering.volume_display import apply_transfer, select_volume_style
         scalar=self.scalar_result is not None
         self.mode = mode
+        if not scalar and self._volume_grid is not None:
+            self._select_volume_grid()
         if mode == 'mip':
             self.mapper.SetBlendModeToMaximumIntensity()
         else:
@@ -594,8 +587,8 @@ class VolumeView(QtWidgets.QWidget):
     def _settled(self, *_):
         if self.navigation.coasting and self.optimized:return
         self.adaptive.end()
-        if self.mapper.GetCropping() and self.scalar_result is not None and self.scalar_result['mip_step_xy'] > 1:
-            self._refresh_mip_crop()
+        if self.mapper.GetCropping():
+            self._refresh_crop()
         self._apply_sampling()
         self.request_render()
 
@@ -689,20 +682,49 @@ class VolumeView(QtWidgets.QWidget):
         self.renderer.GetActiveCamera().SetParallelProjection(enabled)
         self.request_render()
 
-    def _refresh_mip_crop(self):
+    def volume_grid_info(self):
+        """Display-only dimensions and pitch, independent of source calibration."""
+        if self.image is None or self.scalar_result is not None:
+            return None
+        grid = self._volume_grid
+        sampling = 'native' if self.step == 1 else ('block_max' if self.mode == 'mip' else 'block_mean')
+        return dict(sampling=sampling, stride_xyz=grid.strides if grid else (1, 1, 1),
+                    dimensions_xyz=self.image.GetDimensions(), spacing_xyz=self.image.GetSpacing(),
+                    origin_xyz=self.image.GetOrigin(), cropped=bool(grid and grid.cropped))
+
+    def _select_volume_grid(self):
+        crop = None
+        if self.mapper.GetCropping() and not self.adaptive.active:
+            crop = self.mapper.GetCroppingRegionPlanes()
+        grid = self._volume_grid
+        if not grid.select(self.mode, crop):
+            return False
+        self.owner, self.step = grid.owner, max(grid.strides)
+        self.mapper.SetScalarModeToDefault()
+        self._display_sigma = 0.
+        self.volumeGridChanged.emit()
+        return True
+
+    def _refresh_crop(self):
         if self.mode == 'mip' and self.scalar_result is not None:
             # Reuse the overview during a drag, refine once when released.
             from weiview.scalar.lifetime_rendering import set_scalar_input
             set_scalar_input(self, True, preview=self.adaptive.active)
+        elif self._volume_grid is not None and self._select_volume_grid():
+            from weiview.rendering.volume_display import select_volume_style
+            select_volume_style(self)
 
-    def set_crop(self, bounds=None):
+    def _set_crop_planes(self, bounds):
         if bounds is None:
             self.mapper.CroppingOff()
         else:
             self.mapper.SetCroppingRegionPlanes(*bounds)
             self.mapper.SetCroppingRegionFlagsToSubVolume()
             self.mapper.CroppingOn()
-        self._refresh_mip_crop()
+
+    def set_crop(self, bounds=None):
+        self._set_crop_planes(bounds)
+        self._refresh_crop()
         self._apply_sampling()
         self.request_render()
 
@@ -758,6 +780,8 @@ class VolumeView(QtWidgets.QWidget):
         self.mapper.RemoveAllInputs()
         self.volume.SetVisibility(False)
         self.image=self.owner=None
+        self._volume_grid = None
+        self.volumeGridChanged.emit()
         self.channels=[]
         self.legend.set_visible(False)
         self.set_crop()

@@ -802,6 +802,9 @@ class AnimationExport(QtCore.QObject):
         self.binding=scene_binding(host)
         self.display_state=dict(initial_scene=deepcopy(self.saved),channels=deepcopy(host.channels),render_mode=host.view.mode,
                                 scene_appearance=deepcopy(host.view.scene_appearance))
+        grid = host.view.volume_grid_info()
+        if grid is not None:
+            self.display_state['display_grid'] = grid
         if pane is not None:
             flim = pane.animation_metadata()
             if flim is not None:
