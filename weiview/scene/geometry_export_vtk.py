@@ -62,6 +62,8 @@ def snapshot_external(obj,actor,unit):
 
 
 def snapshot_blender_mesh(obj, actor, unit):
+    from weiview.scene.object_materials import material_from_actor
+
     mapper = actor.GetMapper()
     poly = mapper.GetInput()
     if poly is None:
@@ -97,7 +99,8 @@ def snapshot_blender_mesh(obj, actor, unit):
     prop = actor.GetProperty()
     normals = mesh.GetPointData().GetNormals() if prop.GetInterpolationAsString() != 'Flat' else None
     radii = mesh.GetPointData().GetArray('Radius') if obj['kind'] == 'filaments' else None
-    extras = dict(weiview_length_unit=unit, weiview_kind=obj['kind'])
+    extras = dict(weiview_length_unit=unit, weiview_kind=obj['kind'],
+                  weiview_material=material_from_actor(actor))
     if radii is not None:
         graph = obj['result']
         extras['weiview_radius_by_node'] = json.dumps([(str(node), float(radius))
@@ -111,6 +114,8 @@ def snapshot_blender_mesh(obj, actor, unit):
 
 
 def snapshot_blender_camera(view, size=None):
+    from weiview.scene.scene_lights import lights_from_appearance
+
     state = view.camera_state()
     camera = view.renderer.GetActiveCamera()
     size = size or tuple(view.renderer.GetSize())
@@ -119,4 +124,6 @@ def snapshot_blender_camera(view, size=None):
     if camera.GetUseHorizontalViewAngle():
         angle = math.radians(state['view_angle'])
         state['view_angle'] = math.degrees(2 * math.atan(math.tan(angle / 2) * size[1] / size[0]))
-    return dict(state, size=size, clipping=camera.GetClippingRange())
+    lights = [light for light in lights_from_appearance(view.scene_appearance)
+              if light['enabled'] and light['intensity'] > 0.]
+    return dict(state, size=size, clipping=camera.GetClippingRange(), lights=lights)

@@ -38,7 +38,7 @@ def new_volume_appearance():
     styles['blend'].update(sigma=0., depth=0.)
     for mode in ('shaded', 'shadow'):
         styles[mode].update(cutoff=.24, sigma=.5)
-    return dict(background='black', volume_style=styles,
+    return dict(background='black', volume_style=styles, label_shading='smooth',
                 volume_lighting=dict(ambient=.53, diffuse=.76, specular=.075,
                                      specular_power=20., shadow_mix=.14, shadow_reach=.23))
 

@@ -5,7 +5,8 @@ from numbers import Real
 
 _NUMBERS={'ambient':(0.,1.),'diffuse':(0.,1.),'specular':(0.,1.),'specular_power':(0.,128.)}
 _ENUMS={'interpolation':('flat','gouraud','phong'),'representation':('surface','wireframe','points')}
-MATERIAL_PRESETS=(('default','默认实体'),('matte','柔和哑光'),('glossy','亮面'),('reflective','高反光'),('unlit','无光照纯色'),('wireframe','线框'),
+MATERIAL_PRESETS=(('default','默认实体'),('subject','柔光主体'),('context','半透明外层'),
+    ('matte','柔和哑光'),('glossy','亮面'),('reflective','高反光'),('unlit','无光照纯色'),('wireframe','线框'),
     ('transparent25','透明实体 · 不透明度25%'),('transparent50','透明实体 · 不透明度50%'),('transparent75','透明实体 · 不透明度75%'),('transparent90','透明实体 · 不透明度90%'))
 
 
@@ -42,7 +43,13 @@ def default_material(kind):
 def material_preset(key,kind):
     if key not in dict(MATERIAL_PRESETS):raise ValueError('不支持的材质预设。')
     p=default_material(kind);opacity=.85 if kind in ('surface','cells') else 1.
-    if key=='matte':p.update(ambient=.25,diffuse=.75,specular=.02,specular_power=8.,lighting=True);opacity=1.
+    if key=='subject':
+        p.update(ambient=.26,diffuse=.79,specular=.2,specular_power=24.,interpolation='phong',lighting=True)
+        opacity=1.
+    elif key=='context':
+        p.update(ambient=.32,diffuse=.67,specular=.07,specular_power=20.,interpolation='phong',lighting=True)
+        opacity=.18
+    elif key=='matte':p.update(ambient=.25,diffuse=.75,specular=.02,specular_power=8.,lighting=True);opacity=1.
     elif key=='glossy':p.update(ambient=.1,diffuse=.8,specular=.65,specular_power=60.,interpolation='phong',lighting=True);opacity=1.
     elif key=='reflective':p.update(ambient=.18,diffuse=.45,specular=.9,specular_power=96.,interpolation='phong',lighting=True);opacity=1.
     elif key=='unlit':p['lighting']=False;opacity=1.

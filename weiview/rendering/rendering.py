@@ -103,6 +103,7 @@ def make_surface(labels, spacing, color, opacity=0.85):
     actor.GetProperty().SetOpacity(opacity)
     actor.GetProperty().SetSpecular(default_material('surface')['specular'])
     actor._owners = (image, owner, contour)
+    actor._label_shading = 'facets'
     boundaries=mapper.GetInput().GetCellData().GetArray('BoundaryLabels')
     if raw_ids is not None and boundaries is not None:
         # Both columns are public raw IDs: SceneSelection reads the pair for
@@ -524,6 +525,12 @@ class VolumeView(QtWidgets.QWidget):
             self.renderer.SetGradientBackground(gradient)
             self.renderer.SetBackground(*((.055,.065,.075) if gradient else (0.,0.,0.)))
         refresh_style = state.get('volume_style') != self.scene_appearance.get('volume_style')
+        shading = state.get('label_shading', 'facets')
+        if shading != self.scene_appearance.get('label_shading', 'facets'):
+            from weiview.rendering.surface_lighting import set_label_shading
+            # Include uncommitted creation previews, also owned by this renderer.
+            for actor in self.renderer.GetActors():
+                set_label_shading(actor, shading)
         self.scene_appearance=state
         if mode is None and refresh_style and self.scalar_result is None and self.image is not None:
             from weiview.rendering.volume_display import apply_transfer, select_volume_style
@@ -688,8 +695,7 @@ class VolumeView(QtWidgets.QWidget):
             self.mapper.CroppingOn()
         self.request_render()
 
-    @staticmethod
-    def make_actor(kind,result,spacing,color):
+    def make_actor(self,kind,result,spacing,color):
         if kind=='external':
             from weiview.scene.external_rendering import make_external_actor
             return make_external_actor(result)
@@ -704,7 +710,9 @@ class VolumeView(QtWidgets.QWidget):
                 if constructed is not None:
                     actor=make_mesh_surface(constructed,color,smooth_lighting=True)
                 else:
+                    from weiview.rendering.surface_lighting import set_label_shading
                     actor=make_surface(result['labels'],spacing,color)
+                    set_label_shading(actor, self.scene_appearance.get('label_shading', 'facets'))
         elif kind == 'spots':
             actor = make_spots(result['points'], result['radii'], color,ids=[row['id'] for row in result['rows']], radii_xyz=result.get('radii_xyz'))
         elif kind == 'filaments' and 'filament_meta' in result:

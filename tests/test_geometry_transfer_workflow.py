@@ -1,4 +1,5 @@
 import json
+import struct
 from threading import Event
 from types import SimpleNamespace
 
@@ -40,7 +41,6 @@ def choose_destination(monkeypatch, path):
 
 
 def test_blender_export_preserves_scene_camera_transparency_and_tube_radii(host, app, tmp_path, monkeypatch):
-    import struct
     from weiview.filaments.filament_graph import build_graph
 
     host.resize(1100, 760)
@@ -77,6 +77,48 @@ def test_blender_export_preserves_scene_camera_transparency_and_tube_radii(host,
     np.testing.assert_allclose(camera['orthographic']['ymag'], 9e-6)
     matrix = np.asarray(next(node['matrix'] for node in nodes.values() if 'camera' in node)).reshape(4, 4).T
     np.testing.assert_allclose(matrix[:3, 3], np.array([10., 22., -12.]) * 1e-6)
+    assert not host.errors
+
+
+def test_blender_keeps_label_normals_material_and_light_frames(host, app, tmp_path, monkeypatch):
+    from weiview.scene.scene_lights import appearance_with_lights
+
+    host.resize(1080, 760)
+    host.show()
+    host.set_dataset(volume())
+    obj = add_surface(host, '主体', 1)
+    prop = host.view.objects[obj['id']].GetProperty()
+    prop.SetSpecular(.2)
+    prop.SetSpecularPower(24.)
+    lights = [dict(id=1, name='主光'), dict(id=2, name='固定', space='data', elevation=90., intensity=.3),
+              dict(id=3, enabled=False), dict(id=4, intensity=0.)]
+    host.apply_scene_appearance(appearance_with_lights(dict(host.view.scene_appearance, label_shading='soft'), lights))
+    path = tmp_path / '灯光.glb'
+    choose_destination(monkeypatch, path)
+    host.blender_export_action.trigger()
+    wait(app, lambda: not host.busy and path.exists())
+
+    data = path.read_bytes()
+    doc = json.loads(data[20:20 + struct.unpack_from('<I', data, 12)[0]])
+    nodes = doc['nodes']
+    indexes = {node['name']: i for i, node in enumerate(nodes)}
+    shell = nodes[indexes['主体']]
+    primitive = doc['meshes'][shell['mesh']]['primitives'][0]
+    assert 'NORMAL' in primitive['attributes']
+    mat = doc['materials'][primitive['material']]
+    assert mat['extensions']['KHR_materials_specular']['specularFactor'] == .2
+    assert shell['extras']['weiview_material']['specular_power'] == 24.
+    lamps = doc['extensions']['KHR_lights_punctual']['lights']
+    assert [light['name'] for light in lamps] == ['主光', '固定']
+    np.testing.assert_allclose(lamps[1]['intensity'] / lamps[0]['intensity'], .3)
+    camera = next(node for node in nodes if 'camera' in node)
+    assert camera['children'] == [indexes['主光']]
+    roots = doc['scenes'][doc['scene']]['nodes']
+    assert indexes['固定'] in roots and indexes['主光'] not in roots
+    # Local +Z points towards the light. Data +Y is glTF -Z.
+    for name, sign in (('主光', 1), ('固定', -1)):
+        matrix = np.asarray(nodes[indexes[name]]['matrix']).reshape(4, 4).T
+        np.testing.assert_allclose(matrix[:3, 2], (0., 0., sign), atol=1.e-7)
     assert not host.errors
 
 

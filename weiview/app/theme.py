@@ -89,7 +89,7 @@ QToolButton {{background:transparent;border:1px solid {TOKENS['button_border']};
 QToolButton:hover {{background:{TOKENS['hover']};}}
 QToolButton#VolumeTile {{background:{TOKENS['shell']};border-color:{TOKENS['border']};padding:4px;}}
 QToolButton#VolumeTile:hover,QToolButton#VolumeTile:focus {{background:{TOKENS['accent_soft']};border-color:{TOKENS['accent']};}}
-QWidget#VolumeSliderRow,QWidget#VolumeSliderRow QSlider {{background:transparent;}}
+QWidget#ParameterSliderRow,QWidget#ParameterSliderRow QSlider {{background:transparent;}}
 QToolButton:checked {{background:{TOKENS['accent_soft']};border-color:{TOKENS['selection_border']};color:{TOKENS['accent']};}}
 QPushButton {{background:{TOKENS['panel']};border:1px solid {TOKENS['button_border']};border-radius:{TOKENS['radius']}px;padding:0px 12px;min-height:{TOKENS['control_height']}px;}}
 QPushButton:hover {{background:{TOKENS['hover']};border-color:{TOKENS['button_border']};}}
@@ -152,8 +152,8 @@ QSlider::groove:horizontal {{height:4px;background:{TOKENS['border']};border-rad
 QSlider::handle:horizontal {{background:{TOKENS['accent']};width:12px;margin:-5px 0;border:2px solid {TOKENS['on_accent']};border-radius:6px;}}
 QSlider::sub-page:horizontal {{background:{TOKENS['accent']};}}
 QCheckBox {{spacing:7px;min-height:25px;background:transparent;}}
-QCheckBox::indicator,QGroupBox#VolumeStyle::indicator {{width:15px;height:15px;border:1px solid {TOKENS['editor_border']};background:{TOKENS['field']};border-radius:3px;}}
-QCheckBox::indicator:checked,QGroupBox#VolumeStyle::indicator:checked {{background:{TOKENS['accent']};border-color:{TOKENS['accent']};image:url({resource}/check.svg);}}
+QCheckBox::indicator,QGroupBox#VolumeStyle::indicator,QGroupBox#MaterialLighting::indicator {{width:15px;height:15px;border:1px solid {TOKENS['editor_border']};background:{TOKENS['field']};border-radius:3px;}}
+QCheckBox::indicator:checked,QGroupBox#VolumeStyle::indicator:checked,QGroupBox#MaterialLighting::indicator:checked {{background:{TOKENS['accent']};border-color:{TOKENS['accent']};image:url({resource}/check.svg);}}
 QRadioButton {{spacing:7px;min-height:25px;background:transparent;}}
 QRadioButton::indicator {{width:14px;height:14px;border:1px solid {TOKENS['editor_border']};border-radius:8px;background:{TOKENS['field']};}}
 QRadioButton::indicator:hover,QRadioButton::indicator:focus {{border-color:{TOKENS['accent']};}}

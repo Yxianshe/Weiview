@@ -3,6 +3,7 @@ from math import isfinite
 
 QUALITY_STEPS={'fast':1.4,'balanced':.8,'fine':.4}
 SCENE_RENDERING_MODES=(('standard','标准'),('structure','结构增强'))
+LABEL_SHADING = (('facets', '原始棱面'), ('smooth', '平滑受光'), ('soft', '细腻柔光'))
 
 
 def normalize_scene_appearance(value=None):
@@ -19,6 +20,10 @@ def normalize_scene_appearance(value=None):
     if 'volume_style' in value:
         from weiview.rendering.volume_style import normalize_styles
         result['volume_style'] = normalize_styles(value['volume_style'])
+    if 'label_shading' in value:
+        if not isinstance(value['label_shading'], str) or value['label_shading'] not in dict(LABEL_SHADING):
+            raise ValueError('不支持的标签表面着色方式。')
+        result['label_shading'] = value['label_shading']
     for key in ('volume_visible','frame_visible','light_visible'):
         if type(result[key]) is not bool:raise ValueError('场景可见性必须为布尔值。')
     strength=result['light_intensity']

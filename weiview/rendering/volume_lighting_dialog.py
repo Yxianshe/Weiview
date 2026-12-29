@@ -4,7 +4,7 @@ from copy import deepcopy
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from weiview.app.screen_layout import fit_dialog_size
-from weiview.app.widgets import action_button, icon, spin
+from weiview.app.widgets import action_button, add_slider_field, icon, spin
 from weiview.preprocessing.image_processing_ui import ImageProcessWindow, _label
 from weiview.rendering.volume_lighting import (LIGHTING_FIELDS, LIT_VOLUME_MODES, VOLUME_PRESETS,
                                                default_volume_lighting)
@@ -163,34 +163,10 @@ class VolumeLightingDialog(ImageProcessWindow):
         self._finish()
 
     def _slider(self, form, key, title, low, high):
-        label = QtWidgets.QLabel(title)
-        row = QtWidgets.QWidget()
-        row.setObjectName('VolumeSliderRow')
-        layout = QtWidgets.QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        slider.setTracking(False)
-        slider.setToolTip('拖动滑块，松开后更新预览。')
-        slider.setAccessibleName(title + '滑条')
-        factor = 1 if high > 10 else 100
-        slider.setRange(round(low * factor), round(high * factor))
         field = spin(low, low, high, decimals=3)
-        field.setFixedWidth(86)
-        field.setSingleStep(1. if factor == 1 else .05)
-        field.setAccessibleName(title)
-        label.setBuddy(field)
-        layout.addWidget(slider, 1)
-        layout.addWidget(field)
-        form.addRow(label, row)
-        self._rows[key] = (label, row)
-
-        def sync(value):
-            with QtCore.QSignalBlocker(slider):
-                slider.setValue(round(value * factor))
-            self._changed()
-
-        slider.valueChanged.connect(lambda value: field.setValue(value / factor))
-        field.valueChanged.connect(sync)
+        field.setSingleStep(1. if high > 10 else .05)
+        self._rows[key] = add_slider_field(form, title, field, low, high)
+        field.valueChanged.connect(self._changed)
         return field
 
     def _changed(self):

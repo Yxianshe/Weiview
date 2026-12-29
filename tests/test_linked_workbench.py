@@ -65,6 +65,11 @@ def test_dialog_actions_and_flim_tabs_follow_the_theme(host, app):
     menu = pane.more_button.menu()
     processing = ImageProcessDialog(sources[0], 0, 0, parent=host)
     animation = AnimationDialog(host)
+    # A retained copy must repaint too, without mutating live menu commands.
+    menu.aboutToShow.emit()
+    saved = QtGui.QIcon(pane.projection_action.icon())
+    changed = QtTest.QSignalSpy(pane.projection_action.changed)
+    images = []
     try:
         animation.show()
         host.view.orient('XY')
@@ -92,6 +97,13 @@ def test_dialog_actions_and_flim_tabs_follow_the_theme(host, app):
             assert not actions[controller.numeric_button.text()].isEnabled()
             assert actions[controller.load_button.text()].isEnabled()
             assert actions[controller.load_button.text()].icon().cacheKey() == icon('folder-open').cacheKey()
+            image = saved.pixmap(24, 24).toImage()
+            assert image == icon('view-xy').pixmap(24, 24).toImage()
+            assert image.pixelColor(0, 0).alpha() == 0
+            assert abs(image.width() / image.devicePixelRatio() - 24) <= 1
+            images.append(image)
+        assert images[0] != images[1]
+        assert len(changed) == 0
         pane.sources_panel.swap_button.click()
         assert pane.sources_panel.intensity.currentIndex() == 1
     finally:

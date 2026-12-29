@@ -9,10 +9,14 @@ import tempfile
 import numpy as np
 from weiview.measurements.calibration_core import can_convert_units, convert_spacing
 from weiview.scene.geometry_export import _check
+from weiview.scene.scene_lights import light_direction
 
 
 # VTK Z-up to glTF Y-up. Both frames are right-handed.
 _GLTF_AXES = np.array(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
+# Artistic scale for a frontal Lambertian surface at unit strength in Blender.
+# This is display illumination, not an estimate of microscope irradiance.
+_LIGHT_SCALE = 683. * math.pi
 
 
 def _unit_scale(unit):
@@ -83,6 +87,19 @@ class _Glb:
         doc = self.document
         material = dict(name=entry['name'], doubleSided=not entry['solid'],
                         pbrMetallicRoughness=dict(baseColorFactor=[*color, opacity], metallicFactor=0., roughnessFactor=.65))
+        appearance = entry['extras'].get('weiview_material')
+        if appearance:
+            # Approximate the width of a Phong highlight. Keep the original
+            # parameters in extras for clients that use a different shader.
+            if appearance['lighting']:
+                material['pbrMetallicRoughness']['roughnessFactor'] = (2. / (appearance['specular_power'] + 2.)) ** .25
+                extension = 'KHR_materials_specular'
+                parameters = dict(specularFactor=appearance['specular'])
+            else:
+                extension, parameters = 'KHR_materials_unlit', {}
+            material['extensions'] = {extension: parameters}
+            if extension not in doc.setdefault('extensionsUsed', []):
+                doc['extensionsUsed'].append(extension)
         if opacity < 1. or (rgba is not None and np.any(rgba[:, 3] < 1.)):
             material['alphaMode'] = 'BLEND'
         primitive = dict(attributes=attrs, material=len(doc['materials']))
@@ -114,7 +131,35 @@ class _Glb:
             camera = dict(type='perspective', perspective=dict(yfov=math.radians(state['view_angle']), aspectRatio=aspect, **clipping))
         self.document['cameras'] = [dict(name=name, **camera)]
         extras = dict(weiview_resolution_x=width, weiview_resolution_y=height)
-        self.document['nodes'].append(dict(name=name, camera=0, matrix=matrix.T.ravel().tolist(), extras=extras))
+        node = dict(name=name, camera=0, matrix=matrix.T.ravel().tolist(), extras=extras)
+        self.document['nodes'].append(node)
+        if state.get('lights'):
+            self.add_lights(state['lights'], node)
+
+    def add_lights(self, lights, camera):
+        doc = self.document
+        extension = 'KHR_lights_punctual'
+        doc.setdefault('extensionsUsed', []).append(extension)
+        lamps = []
+        doc.setdefault('extensions', {})[extension] = dict(lights=lamps)
+        for spec in lights:
+            direction = np.asarray(light_direction(spec))
+            follow = spec['space'] == 'camera'
+            # glTF shines down local -Z. The VTK direction points back at the
+            # light, in either camera coordinates or the data's Z-up space.
+            back = direction if follow else _GLTF_AXES @ direction
+            up = (0., 1., 0.) if abs(back[1]) < .99 else (1., 0., 0.)
+            right = np.cross(up, back)
+            right /= np.linalg.norm(right)
+            matrix = np.eye(4)
+            matrix[:3, :3] = np.column_stack((right, np.cross(back, right), back))
+            if follow:
+                camera.setdefault('children', []).append(len(doc['nodes']))
+            doc['nodes'].append(dict(name=spec['name'], matrix=matrix.T.ravel().tolist(),
+                                     extensions={extension: dict(light=len(lamps))}))
+            lamps.append(dict(name=spec['name'], type='directional', color=spec['color'],
+                              intensity=spec['intensity'] * _LIGHT_SCALE,
+                              extras=dict(weiview_intensity=spec['intensity'], weiview_space=spec['space'])))
 
 
 def write_blender_scene(path, meshes, camera, unit, *, cancel=None):
@@ -129,7 +174,9 @@ def write_blender_scene(path, meshes, camera, unit, *, cancel=None):
     extras = dict(weiview_length_unit=unit)
     if scale is not None:
         extras['weiview_meters_per_unit'] = scale
-    doc['scenes'] = [dict(name='Weiview', nodes=list(range(len(doc['nodes']))), extras=extras)]
+    children = {child for node in doc['nodes'] for child in node.get('children', [])}
+    roots = [index for index in range(len(doc['nodes'])) if index not in children]
+    doc['scenes'] = [dict(name='Weiview', nodes=roots, extras=extras)]
     doc['buffers'] = [dict(byteLength=exporter.length)]
     payload = json.dumps(doc, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
     payload += b' ' * (-len(payload) % 4)

@@ -193,7 +193,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         geometry_action=self._action(file,'导出所选几何对象…',self.export_geometry,ico='file-down',requires_data=True)
         geometry_action.setToolTip('在场景树用 Ctrl 或 Shift 多选表面、细胞、外部模型或文件夹。导出包含所选范围内的隐藏对象和其他时间帧。完整材质、纹理和统计可保存在维观工程中。')
         self.blender_export_action=self._action(file,'导出到 Blender…',self.export_blender_scene,ico='file-down',requires_data=True)
-        self.blender_export_action.setToolTip('导出当前帧可见的表面、细胞和丝状管体，以及三维相机。GLB 通过 Blender 的 glTF 导入。')
+        self.blender_export_action.setToolTip('将可见表面、细胞、丝状管体、材质、相机和启用的光源导出到 GLB。\nBlender 导入后选用 Weiview Camera，按导出提示设置输出尺寸。')
         self._action(file,'导出神经形态 SWC…',self.export_swc,ico='filaments',requires_data=True)
         self._action(file,'导出细胞组合 bundle…',lambda:self.export_cell_bundle(),ico='file-down',requires_data=True)
         self.snapshot_action=self._action(file,'导出当前视图快照…',self.snapshot,'snapshot','camera',requires_data=True)
@@ -235,7 +235,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.roi_action=self._action(view,'三维 ROI 拖拽框',self.set_roi_visible,ico='roi',requires_data=True)
         self.roi_action.setCheckable(True)
         self._action(view,'三维相机设置…',self.configure_camera,ico='camera',requires_data=True)
-        self._action(view,'对象材质与光照…',self.configure_object_material,ico='palette',requires_data=True)
+        self._action(view,'对象材质与光照…',self.configure_object_material,ico='sun',requires_data=True)
         self._action(view,'光源设置…',self.configure_scene_lights,ico='sun',requires_data=True)
         self.light_handles_action=QtWidgets.QAction('显示光源操作手柄',self)
         self.light_handles_action.setCheckable(True);self.light_handles_action.setChecked(True)
@@ -619,11 +619,17 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.scene_frame_style.setToolTip('刻度表示原始数据的体素中心坐标和当前物理单位；网格位于远侧，显示降采样不改变边框范围。')
         self.scene_background=QtWidgets.QComboBox();self.scene_background.setAccessibleName('三维场景背景')
         self.scene_background.addItem('深色渐变','gradient');self.scene_background.addItem('纯黑','black')
-        from weiview.scene.scene_appearance import SCENE_RENDERING_MODES
+        from weiview.scene.scene_appearance import LABEL_SHADING, SCENE_RENDERING_MODES
         self.scene_rendering=QtWidgets.QComboBox();self.scene_rendering.setAccessibleName('场景渲染')
         for key,label in SCENE_RENDERING_MODES:self.scene_rendering.addItem(label,key)
         self.scene_rendering.setToolTip('结构增强按深度叠加半透明表面，在默认光照下使用随相机转动的主光与补光。\n也支持与透明或光照体渲染叠加，适合观察组织外壳与内部结构。')
         form=QtWidgets.QFormLayout();form.addRow('场景渲染',self.scene_rendering)
+        self.label_shading = QtWidgets.QComboBox()
+        self.label_shading.setAccessibleName('标签表面着色')
+        for key, label in LABEL_SHADING:
+            self.label_shading.addItem(label, key)
+        self.label_shading.setToolTip('调整标签生成的表面和细胞如何受光。保留原网格、对象编号和测量结果。\n手工构建的曲面和外部模型保留自身法线。')
+        form.addRow('标签表面', self.label_shading)
         form.addRow('渲染质量',self.volume_quality);form.addRow('光源强度',self.scene_light_intensity)
         form.addRow('边框样式',self.scene_frame_style)
         form.addRow('背景',self.scene_background)
@@ -631,11 +637,11 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.scene_light_settings_button=action_button('光源设置…', 'sun')
         self.scene_light_settings_button.setToolTip('可添加、删除和配置光源。场景树选中光源后，点选模式可直接拖动三维手柄；Esc取消。')
         self.scene_light_settings_button.clicked.connect(self.configure_scene_lights);render_layout.addWidget(self.scene_light_settings_button)
-        for widget in (self.scene_rendering,self.volume_quality,self.scene_frame_style,self.scene_background):widget.currentIndexChanged.connect(self.scene_display_edited)
+        for widget in (self.scene_rendering,self.label_shading,self.volume_quality,self.scene_frame_style,self.scene_background):widget.currentIndexChanged.connect(self.scene_display_edited)
         self.scene_light_intensity.valueChanged.connect(lambda *_:self.scene_display_edited(light_changed=True))
         from weiview.app.widgets import NoWheelEdits
         self._scene_no_wheel=NoWheelEdits(self)
-        for widget in (self.render_combo,self.scene_rendering,self.volume_quality,self.scene_light_intensity,self.scene_light_intensity.lineEdit(),self.scene_frame_style,self.scene_background):widget.installEventFilter(self._scene_no_wheel)
+        for widget in (self.render_combo,self.scene_rendering,self.label_shading,self.volume_quality,self.scene_light_intensity,self.scene_light_intensity.lineEdit(),self.scene_frame_style,self.scene_background):widget.installEventFilter(self._scene_no_wheel)
         render_layout.addStretch()
         self.display_tabs.addTab(self._scroll(render_card), '三维渲染')
         data_card,data_layout=self._settings_card('数据属性')
@@ -1112,6 +1118,7 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         if not enabled:self.time_slider.cancel_pending(self.current_frame)
         if not enabled and self.volume_transfer_dialog:self.volume_transfer_dialog.reject()
         self.scene_rendering.setEnabled(enabled)
+        self.label_shading.setEnabled(enabled)
         self.volume_quality.setEnabled(enabled)
         self.auto_range_all_button.setEnabled(enabled and self.dataset is not None)
         self.volume_transfer_button.setEnabled(enabled and self.dataset is not None and self.pages.currentWidget() is self.view and self.view.mode!='mip')
@@ -3365,8 +3372,9 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         state=self.view.scene_appearance
         with (QtCore.QSignalBlocker(self.volume_quality),QtCore.QSignalBlocker(self.scene_light_intensity),
               QtCore.QSignalBlocker(self.scene_frame_style),QtCore.QSignalBlocker(self.scene_background),
-              QtCore.QSignalBlocker(self.scene_rendering)):
+              QtCore.QSignalBlocker(self.scene_rendering), QtCore.QSignalBlocker(self.label_shading)):
             self.scene_rendering.setCurrentIndex(self.scene_rendering.findData(state['scene_rendering']))
+            self.label_shading.setCurrentIndex(self.label_shading.findData(state.get('label_shading', 'facets')))
             self.volume_quality.setCurrentIndex(self.volume_quality.findData(state['volume_quality']))
             self.scene_light_intensity.setValue(state['light_intensity'])
             self.scene_frame_style.setCurrentIndex(self.scene_frame_style.findData(state['frame_style']))
@@ -3379,6 +3387,8 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         before=self.view.scene_appearance
         state=dict(before,volume_quality=self.volume_quality.currentData(),scene_rendering=self.scene_rendering.currentData(),
                    frame_style=self.scene_frame_style.currentData(),background=self.scene_background.currentData())
+        if 'label_shading' in before or self.label_shading.currentData() != 'facets':
+            state['label_shading'] = self.label_shading.currentData()
         if light_changed:
             from weiview.scene.scene_lights import edit_first_light
             state=edit_first_light(state,intensity=self.scene_light_intensity.value())
@@ -3835,20 +3845,56 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         self.view.request_render();return True
 
     def configure_object_material(self):
-        if self.busy or self.dataset is None or self._window_closed:return
-        obj=self.selected_object();actor=self.view.objects.get(obj['id']) if obj is not None else None
-        if actor is None:self.statusBar().showMessage('请先选择一个分析对象。',10000);return
+        if self.busy or self.dataset is None or self._window_closed:
+            return
+        obj = self.selected_object()
+        actor = self.view.objects.get(obj['id']) if obj is not None else None
+        if actor is None:
+            self.statusBar().showMessage('请先选择一个分析对象。', 10000)
+            return
         from weiview.data_io.object_import import dataset_metadata
-        from weiview.scene.object_materials import material_from_actor
+        from weiview.scene.object_materials import apply_material, material_from_actor
         from weiview.scene.object_material_dialog import ObjectMaterialDialog
-        source=self.dataset;pixels=source.data;metadata=dataset_metadata(source);result=obj['result']
-        style=dict(material=material_from_actor(actor),opacity=actor.GetProperty().GetOpacity())
-        dialog=ObjectMaterialDialog(style,obj['kind'],name=obj['name'],parent=self)
-        try:accepted=dialog.exec_();parameters=dialog.parameters() if accepted else None
-        finally:dialog.deleteLater()
-        current=(not self._window_closed and not self.busy and self.dataset is source and source.data is pixels and dataset_metadata(source)==metadata
-            and any(item is obj for item in self.objects) and obj['result'] is result and self.view.objects.get(obj['id']) is actor)
-        if accepted and current:self.apply_object_material(obj,parameters)
+
+        source, pixels, result = self.dataset, self.dataset.data, obj['result']
+        metadata = dataset_metadata(source)
+        original = actor.GetProperty()
+        style = dict(material=material_from_actor(actor), opacity=original.GetOpacity())
+        dialog = ObjectMaterialDialog(style, obj['kind'], name=obj['name'], parent=self)
+        # An external assembly owns multiple materials. It uses its existing
+        # per-part commit path. A regular actor can preview on a detached copy.
+        draft = None
+        if obj['kind'] != 'external':
+            draft = original.NewInstance()
+            draft.DeepCopy(original)
+
+        def current():
+            return (not self._window_closed and not self.busy and self.dataset is source and source.data is pixels
+                    and any(item is obj for item in self.objects) and obj['result'] is result
+                    and self.view.objects.get(obj['id']) is actor)
+
+        def preview(parameters):
+            if draft is None or not current():
+                return
+            if parameters is None:
+                actor.SetProperty(original)
+            else:
+                actor.SetProperty(draft)
+                apply_material(actor, parameters['material'])
+                draft.SetOpacity(parameters['opacity'])
+            self.view.request_render()
+
+        dialog.previewRequested.connect(preview)
+        try:
+            parameters = dialog.parameters() if dialog.exec_() else None
+        finally:
+            if draft is not None and actor.GetProperty() is draft:
+                actor.SetProperty(original)
+                if current():
+                    self.view.request_render()
+            dialog.deleteLater()
+        if parameters is not None and current() and dataset_metadata(source) == metadata:
+            self.apply_object_material(obj, parameters)
 
     def apply_object_scalar_colors(self,obj,field,settings):
         from weiview.scene.object_scalar_colors import normalize_settings, numeric_fields
@@ -4860,7 +4906,10 @@ class MainWindow(ExternalObjectsMixin,CreationPreviewMixin,SceneManagementMixin,
         def saved(result):
             if result is not None:
                 self.settings.setValue('last_save_directory', str(result.parent))
-                self.statusBar().showMessage(f'已导出 {len(meshes)} 个对象和相机 · {result}', 15000)
+                width, height = camera['size']
+                self.statusBar().showMessage(
+                    f'Blender 选用 Weiview Camera · 输出 {width} × {height} px · '
+                    f'{len(meshes)} 个对象 · {len(camera["lights"])} 盏灯 · {result}', 20000)
 
         self._run_cancellable_scene_job('导出到 Blender', calculate, saved, cancelled)
 

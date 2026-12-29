@@ -15,49 +15,39 @@ def __getattr__(name):
     raise AttributeError(name)
 
 _icons = {}
-_icon_roles = {}
+_theme_icons = {}
 
 
-class _IconThemeUpdates(QtCore.QObject):
-    def __init__(self, app):
-        super().__init__(app)
-        theme_events().changed.connect(self.refresh)
+class _ThemeIcon(QtGui.QIconEngine):
+    """Resolve a shared Qt icon when it is painted, including menus and item views."""
 
-    @staticmethod
-    def _refresh_icon(current, setter):
-        spec = _icon_roles.get(current.cacheKey())
-        if spec is not None:
-            name, role = spec
-            setter(icon(name, role=role))
+    def __init__(self, name, role):
+        super().__init__()
+        self.name = name
+        self.role = role
 
-    def refresh(self):
-        app = QtWidgets.QApplication.instance()
-        actions = set(app.findChildren(QtWidgets.QAction))
-        for widget in app.allWidgets():
-            actions.update(widget.actions())
-            actions.update(widget.findChildren(QtWidgets.QAction, options=QtCore.Qt.FindDirectChildrenOnly))
-            refresh = self._refresh_icon
-            if isinstance(widget, QtWidgets.QAbstractButton):
-                refresh(widget.icon(), widget.setIcon)
-            elif isinstance(widget, QtWidgets.QComboBox):
-                for i in range(widget.count()):
-                    refresh(widget.itemIcon(i), lambda value, i=i: widget.setItemIcon(i, value))
-            elif isinstance(widget, QtWidgets.QTabBar):
-                for i in range(widget.count()):
-                    refresh(widget.tabIcon(i), lambda value, i=i: widget.setTabIcon(i, value))
-            elif isinstance(widget, QtWidgets.QTreeWidget):
-                iterator = QtWidgets.QTreeWidgetItemIterator(widget)
-                while iterator.value() is not None:
-                    item = iterator.value()
-                    for column in range(widget.columnCount()):
-                        refresh(item.icon(column), lambda value, c=column: item.setIcon(c, value))
-                    iterator += 1
-            elif isinstance(widget, QtWidgets.QListWidget):
-                for i in range(widget.count()):
-                    item = widget.item(i)
-                    refresh(item.icon(), item.setIcon)
-        for action in actions:
-            self._refresh_icon(action.icon(), action.setIcon)
+    def clone(self):
+        return _ThemeIcon(self.name, self.role)
+
+    def _source(self):
+        return _raster_icon(self.name, TOKENS[self.role], self.role)
+
+    def paint(self, painter, rect, mode, state):
+        self._source().paint(painter, rect, QtCore.Qt.AlignCenter, mode, state)
+
+    def pixmap(self, size, mode, state):
+        # Qt has already multiplied this size by the screen's device ratio.
+        # Calling QIcon.pixmap again here would apply that scale twice.
+        value = QtGui.QPixmap(size)
+        if not value.isNull():
+            value.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(value)
+            self.paint(painter, value.rect(), mode, state)
+            painter.end()
+        return value
+
+    def availableSizes(self, mode=QtGui.QIcon.Normal, state=QtGui.QIcon.Off):
+        return self._source().availableSizes(mode, state)
 
 
 def _add_icon_sizes(result, svg, color, mode, *, details=False):
@@ -79,13 +69,18 @@ def _add_icon_sizes(result, svg, color, mode, *, details=False):
 
 
 def icon(name, color=None, *, role=None):
-    """Shared icon: text/accent roles follow the theme; explicit colors stay fixed."""
-    app = QtWidgets.QApplication.instance()
-    if not hasattr(app, '_weiview_icon_theme_updates'):
-        app._weiview_icon_theme_updates = _IconThemeUpdates(app)
-    role = (role or 'text') if color is None else None
-    if color is None:
-        color = TOKENS[role]
+    """Keep explicit colors fixed and let shared glyphs follow the active palette."""
+    if color is not None:
+        return _raster_icon(name, color, None)
+    key = (name, role or 'text')
+    if key not in _theme_icons:
+        # Resolve missing assets in the caller, outside Qt paint callbacks.
+        _raster_icon(name, TOKENS[key[1]], key[1])
+        _theme_icons[key] = QtGui.QIcon(_ThemeIcon(*key))
+    return _theme_icons[key]
+
+
+def _raster_icon(name, color, role):
     key = (name, color, role, theme.current_theme() if role else None)
     if key not in _icons:
         raw = (Path(__file__).parents[1]/'icons'/f'{name}.svg').read_text(encoding='utf-8')
@@ -94,9 +89,6 @@ def icon(name, color=None, *, role=None):
         if role is not None:
             _add_icon_sizes(result, raw, TOKENS['disabled'], QtGui.QIcon.Disabled)
         _icons[key] = result
-        if role is not None:
-            # QIcon copies retain cacheKey, including ones already installed.
-            _icon_roles[_icons[key].cacheKey()] = (name, role)
     return _icons[key]
 
 
@@ -239,6 +231,42 @@ class ParameterNumber(QtWidgets.QLineEdit):
 
     def value(self):return int(self.text()) if self.integer else float(self.text())
     def setValue(self,value):self.setText(str(value))
+
+
+def add_slider_field(form, title, field, low, high):
+    """Pair a slider with a spin box or a full-precision numerical editor."""
+    label = QtWidgets.QLabel(title)
+    row = QtWidgets.QWidget()
+    row.setObjectName('ParameterSliderRow')
+    layout = QtWidgets.QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+    slider.setTracking(False)
+    slider.setToolTip('拖动滑块，松开后更新数值。')
+    slider.setAccessibleName(title + '滑条')
+    factor = 1 if high > 10 else 100
+    slider.setRange(round(low * factor), round(high * factor))
+    field.setFixedWidth(86)
+    field.setAccessibleName(title)
+    label.setBuddy(field)
+    layout.addWidget(slider, 1)
+    layout.addWidget(field)
+    form.addRow(label, row)
+
+    def sync():
+        try:
+            value = field.value()
+        except ValueError:
+            return  # Incomplete input while typing a number.
+        if low <= value <= high:
+            with QtCore.QSignalBlocker(slider):
+                slider.setValue(round(value * factor))
+
+    slider.valueChanged.connect(lambda value: field.setValue(value / factor))
+    signal = field.textChanged if isinstance(field, QtWidgets.QLineEdit) else field.valueChanged
+    signal.connect(sync)
+    sync()
+    return label, row
 
 
 def spin(value, low=0, high=1e9, decimals=3):
